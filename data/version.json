@@ -1,12 +1,11 @@
 {
-  "build": "v7-offline-sync",
-  "built_at": "2026-12-23 11:23",
-  "core": "b26049245a",
-  "thumbs": "9e70cffdda",
-  "deals_all": "fa13d42163",
+  "build": "v8-fp-deals",
+  "core": "524fab419c",
+  "thumbs": "c771ebc84d",
+  "deals_all": "736887ab35",
   "sizes": {
-    "core": 1593666,
-    "thumbs": 913041,
-    "deals_all": 2797914
+    "core": 1695012,
+    "thumbs": 1633128,
+    "deals_all": 2922092
   }
 }

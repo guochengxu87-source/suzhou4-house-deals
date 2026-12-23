@@ -2086,17 +2086,17 @@
     try {
       const params = new URLSearchParams(window.location.search);
       if (params.get("demo_loading") === "1") {
-        updateBootUI("[2/2] 正在预加载 223 张户型与实盘缩略图...", 64, "已加载 1.02 MB / 约 1.57 MB · 加载完毕统一显示");
+        updateBootUI("[2/2] 正在预加载 508 张户型与实盘缩略图...", 64, "已加载 1.85 MB / 约 3.17 MB · 加载完毕统一显示");
         checkOverflow();
         return;
       }
 
-      // Parallel preload: core.json (~250KB gzip / 1.59MB raw) + compact thumbs.json (~891KB) via stall-proof XHR
+      // Parallel preload: core.json (~1.62MB raw) + compact thumbs.json (~1.56MB) via stall-proof XHR
       let coreLoaded = 0, thumbLoaded = 0;
       let corePct = 0, thumbPct = 0;
       let coreStage = "", thumbStage = "";
       let coreDone = false, appRendered = false;
-      const CORE_EST = 1593283, THUMB_EST = 913041, TOTAL_EST = CORE_EST + THUMB_EST;
+      const CORE_EST = 1695012, THUMB_EST = 1633128, TOTAL_EST = CORE_EST + THUMB_EST;
 
       const finishRender = () => {
         if (appRendered || !STATE.core) return;
@@ -2149,7 +2149,7 @@
         const pct = Math.min(99, Math.max(8, Math.round(corePct * 0.55 + thumbPct * 0.45)));
         const got = coreLoaded + thumbLoaded;
         const baseMsg = (coreStage.includes("重连") ? coreStage : (thumbStage.includes("重连") ? thumbStage : ""))
-          || (got > 0 ? `已加载 ${fmtBytes(got)} / 约 ${fmtBytes(TOTAL_EST)}（数据 + 223张缩略图）` : "正在连接服务器...");
+          || (got > 0 ? `已加载 ${fmtBytes(got)} / 约 ${fmtBytes(TOTAL_EST)}（数据 + 508张缩略图）` : "正在连接服务器...");
         const sEl = document.getElementById("boot-load-sub");
         updateBootUI("正在加载五大区实盘与全部图片...", pct, baseMsg);
         if (coreDone && sEl) {

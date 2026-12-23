@@ -1,4 +1,4 @@
-const CACHE_NAME = "sz5-pwa-v7-fast";
+const CACHE_NAME = "sz5-pwa-v8-fp";
 // Only precache lightweight app shell (~40KB) — NEVER fight page for MB-sized data downloads!
 const PRECACHE_URLS = [
   "./",
