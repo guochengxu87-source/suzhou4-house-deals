@@ -1,10 +1,10 @@
 {
-  "build": "v8-fp-deals",
-  "core": "524fab419c",
+  "build": "v9-dossiers",
+  "core": "a7b0f174eb",
   "thumbs": "c771ebc84d",
   "deals_all": "736887ab35",
   "sizes": {
-    "core": 1695012,
+    "core": 2063582,
     "thumbs": 1633128,
     "deals_all": 2922092
   }

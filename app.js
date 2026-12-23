@@ -207,7 +207,10 @@
       if (!matchBudget(st.total_min, st.total_max, STATE.budget)) return false;
       if (!q) return true;
       const blob = [
-        c.name, c.district, c.sector, c.subdistrict, c.school, c.tag, c.summary, c.dual_bath_status || "",
+        c.name, c.district, c.sector, c.subdistrict, c.school, c.pm || "", c.tag, c.summary, c.dual_bath_status || "",
+        c.dossier?.school_tier || "", c.dossier?.commerce || "", c.dossier?.medical || "",
+        c.dossier?.land_history || "", c.dossier?.quality_sound || "", c.dossier?.pm_level || "",
+        c.dossier?.demographics || "", c.dossier?.env_internal || "", c.dossier?.extra_risks || "",
         ...(c.layouts || []).map((l) => l.name + " " + l.rooms + " " + l.area_range),
       ].join(" ").toLowerCase();
       return blob.includes(q);
@@ -1301,7 +1304,7 @@
         <button class="bk-anchor-btn ${STATE.activeAnchor === "trend" ? "active" : ""}" data-sec="trend" type="button" onclick="scrollToDetailSec('trend')">行情走势</button>
         <button class="bk-anchor-btn ${STATE.activeAnchor === "layouts" ? "active" : ""}" data-sec="layouts" type="button" onclick="scrollToDetailSec('layouts')">户型(${comp.layouts.length})</button>
         <button class="bk-anchor-btn ${STATE.activeAnchor === "deals" ? "active" : ""}" data-sec="deals" type="button" onclick="scrollToDetailSec('deals')">成交(${shownDeals.length || comp.stats?.count || 0})</button>
-        <button class="bk-anchor-btn ${STATE.activeAnchor === "review" ? "active" : ""}" data-sec="review" type="button" onclick="scrollToDetailSec('review')">口碑避坑</button>
+        <button class="bk-anchor-btn ${STATE.activeAnchor === "review" ? "active" : ""}" data-sec="review" type="button" onclick="scrollToDetailSec('review')">9维档案</button>
       </div>
 
       <!-- SECTION 1: Price Trend Chart -->
@@ -1398,19 +1401,76 @@
         `}
       </section>
 
-      <!-- SECTION 4: Community Evaluation & Owner Reviews -->
+      <!-- SECTION 4: 9-Dimension Deep Dossier & Owner Reviews -->
       <section class="card" id="sec-review" style="display:flex;flex-direction:column;gap:10px;">
-        <h3 class="section-title">小区评测与业主口碑</h3>
+        <h3 class="section-title">小区深度评测与9大维度档案</h3>
         <p class="text-sm" style="margin:0;color:var(--ink-soft);">${fmt(comp.summary)}</p>
-        ${rd ? `
-          <div class="review-grid-4">
-            <div class="review-block text-xs"><div class="fw-700" style="color:var(--primary);margin-bottom:3px;">小区环境与物业</div>${fmt(rd.environment)}</div>
-            <div class="review-block text-xs"><div class="fw-700" style="color:var(--primary);margin-bottom:3px;">商业交通配套</div>${fmt(rd.amenities)}</div>
-            <div class="review-block text-xs"><div class="fw-700" style="color:var(--primary);margin-bottom:3px;">对应学区</div>${fmt(rd.school)}</div>
-            <div class="review-block text-xs"><div class="fw-700" style="color:var(--primary);margin-bottom:3px;">隔音与业主实评</div>${fmt(rd.sound_owner)}</div>
-          </div>
-          ${rd.pitfalls ? `<div class="review-block review-cons text-xs"><div class="fw-700" style="color:var(--amber);margin-bottom:3px;">⚠ 买房实操避坑</div>${fmt(rd.pitfalls)}</div>` : ""}
-        ` : ""}
+        ${(() => {
+          const dos = comp.dossier;
+          const fmtRich = (txt) => esc(txt || "").replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>").replace(/\n/g, "<br>");
+          if (dos) {
+            const flags = (dos.risk_flags || []).map((rf) => `<span class="dossier-badge d-badge-risk">⚠ ${esc(rf)}</span>`).join("");
+            const qWarn = /⚠️|差|漏水|渗水|维权|吵|噪|剥落|拥挤|故障/.test(dos.quality_sound || "");
+            const lWarn = /⚠️|化工|垃圾|填埋|高压|加油站|高架|铁路|污泥|工业|航线/.test(dos.land_history || "");
+            return `
+              <div class="dossier-badges">
+                <span class="dossier-badge d-badge-school">🎓 ${esc(dos.school_tier || "片区校网")}</span>
+                <span class="dossier-badge d-badge-pm">🛡️ ${esc(dos.pm_short || comp.pm || "物业见详情")}</span>
+                ${flags}
+              </div>
+              <div class="dossier-grid">
+                <div class="dossier-item d-info">
+                  <div class="dossier-hd">🛍️ 商圈配套与轨交通勤</div>
+                  <div class="dossier-body">${fmtRich(dos.commerce)}</div>
+                </div>
+                <div class="dossier-item d-school">
+                  <div class="dossier-hd">🎓 对口学区与梯队级别</div>
+                  <div class="dossier-body">${fmtRich(dos.school_detail)}</div>
+                </div>
+                <div class="dossier-item d-info">
+                  <div class="dossier-hd">🏥 周边医疗与三甲资源</div>
+                  <div class="dossier-body">${fmtRich(dos.medical)}</div>
+                </div>
+                <div class="dossier-item">
+                  <div class="dossier-hd">🌳 小区内部环境与指标</div>
+                  <div class="dossier-body">${fmtRich(dos.env_internal)}</div>
+                </div>
+                <div class="dossier-item">
+                  <div class="dossier-hd">👥 住户年龄画像与圈层</div>
+                  <div class="dossier-body">${fmtRich(dos.demographics)}</div>
+                </div>
+                <div class="dossier-item">
+                  <div class="dossier-hd">🛡️ 物业管理水平与费率</div>
+                  <div class="dossier-body">${fmtRich(dos.pm_level)}</div>
+                </div>
+                <div class="dossier-item ${qWarn ? "d-warn" : ""}">
+                  <div class="dossier-hd">🔇 历史质量、漏水与隔音</div>
+                  <div class="dossier-body">${fmtRich(dos.quality_sound)}</div>
+                </div>
+                <div class="dossier-item ${lWarn ? "d-warn" : ""}">
+                  <div class="dossier-hd">☣️ 土地前身与嫌恶风险排查</div>
+                  <div class="dossier-body">${fmtRich(dos.land_history)}</div>
+                </div>
+                <div class="dossier-item d-warn d-full">
+                  <div class="dossier-hd">⚡ 买房实操注意事项与精准避坑</div>
+                  <div class="dossier-body">${fmtRich(dos.extra_risks)}</div>
+                </div>
+              </div>
+            `;
+          }
+          if (rd) {
+            return `
+              <div class="review-grid-4">
+                <div class="review-block text-xs"><div class="fw-700" style="color:var(--primary);margin-bottom:3px;">小区环境与物业</div>${fmt(rd.environment)}</div>
+                <div class="review-block text-xs"><div class="fw-700" style="color:var(--primary);margin-bottom:3px;">商业交通配套</div>${fmt(rd.amenities)}</div>
+                <div class="review-block text-xs"><div class="fw-700" style="color:var(--primary);margin-bottom:3px;">对应学区</div>${fmt(rd.school)}</div>
+                <div class="review-block text-xs"><div class="fw-700" style="color:var(--primary);margin-bottom:3px;">隔音与业主实评</div>${fmt(rd.sound_owner)}</div>
+              </div>
+              ${rd.pitfalls ? `<div class="review-block review-cons text-xs"><div class="fw-700" style="color:var(--amber);margin-bottom:3px;">⚠ 买房实操避坑</div>${fmt(rd.pitfalls)}</div>` : ""}
+            `;
+          }
+          return "";
+        })()}
         <div class="two-col-desktop" style="display:grid;gap:8px;">
           <div class="review-block review-pros">
             <div class="fw-700 text-sm" style="color:var(--green);">小区核心优势</div>
@@ -1423,7 +1483,7 @@
         </div>
         <div class="kv-grid">
           <div><span class="muted-text">行政区/板块：</span><strong>${esc(comp.district)} · ${esc(comp.sector)}</strong></div>
-          <div><span class="muted-text">对口学区：</span><strong>${esc(comp.school)}</strong></div>
+          <div><span class="muted-text">物业参考：</span><strong>${esc(comp.pm || "见上方档案")}</strong></div>
           <div><span class="muted-text">年代/热度：</span><span>${esc(comp.built)}</span></div>
           <div><span class="muted-text">标签定位：</span><span>${esc(comp.tag)}</span></div>
         </div>
@@ -1495,7 +1555,7 @@
         <div class="card" style="margin-top:10px;">
           <div class="bk-loading-box" style="margin:0;">
             <div class="bk-load-head">
-              <span class="fw-700 text-sm">正在下载全苏州 5 大区 ${STATE.core?.meta?.total_deals || "8,606"} 套实盘明细...</span>
+              <span class="fw-700 text-sm">正在下载全苏州 5 大区 ${STATE.core?.meta?.total_deals || "9,004"} 套实盘明细...</span>
               <span class="fw-700 text-sm tnum" style="color:var(--primary);" id="all-deals-prog-pct">${pct}%</span>
             </div>
             <div class="bk-prog-track"><div class="bk-prog-fill" id="all-deals-prog-bar" style="width:${pct}%;"></div></div>
@@ -2096,7 +2156,7 @@
       let corePct = 0, thumbPct = 0;
       let coreStage = "", thumbStage = "";
       let coreDone = false, appRendered = false;
-      const CORE_EST = 1695012, THUMB_EST = 1633128, TOTAL_EST = CORE_EST + THUMB_EST;
+      const CORE_EST = 2063582, THUMB_EST = 1633128, TOTAL_EST = CORE_EST + THUMB_EST;
 
       const finishRender = () => {
         if (appRendered || !STATE.core) return;

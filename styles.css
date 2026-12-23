@@ -1198,6 +1198,91 @@ body[data-view="detail"] .bk-detail-pane { display: flex; flex-direction: column
   font-size: 12px;
 }
 
+/* V9 9-Dimension Deep Dossier */
+.dossier-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.dossier-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  background: var(--subtle);
+  color: var(--ink-soft);
+  border: 1px solid var(--hairline);
+}
+
+.d-badge-school {
+  background: var(--green-soft);
+  color: var(--green);
+  border-color: transparent;
+}
+
+.d-badge-pm {
+  background: var(--primary-soft);
+  color: var(--primary);
+  border-color: transparent;
+}
+
+.d-badge-risk {
+  background: var(--amber-soft);
+  color: var(--amber);
+  border-color: transparent;
+}
+
+.dossier-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+
+.dossier-item {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--subtle);
+  border-left: 3px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dossier-item.d-info { border-left-color: var(--primary); }
+.dossier-item.d-school { border-left-color: var(--green); }
+.dossier-item.d-warn {
+  border-left-color: var(--amber);
+  background: color-mix(in srgb, var(--amber-soft) 45%, var(--subtle));
+}
+
+.dossier-hd {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.dossier-item.d-info .dossier-hd { color: var(--primary); }
+.dossier-item.d-school .dossier-hd { color: var(--green); }
+.dossier-item.d-warn .dossier-hd { color: var(--amber); }
+
+.dossier-body {
+  font-size: 12.5px;
+  line-height: 1.62;
+  color: var(--ink-soft);
+}
+.dossier-body strong {
+  color: var(--ink);
+  font-weight: 700;
+}
+
 /* Sector Range Bar */
 .range-track {
   position: relative;
@@ -1427,6 +1512,8 @@ body[data-view="detail"] .bk-detail-pane { display: flex; flex-direction: column
   .desktop-table-block { display: block; }
   .mobile-cards-block { display: none; }
   .review-grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dossier-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .dossier-item.d-full { grid-column: 1 / -1; }
   .gallery-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .deals-filters { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .two-col-desktop { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
