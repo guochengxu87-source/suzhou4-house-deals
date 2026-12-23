@@ -691,76 +691,208 @@
     }
   }
 
+  const DATA_CACHE_NAME = "sz5-permanent-v1";
+  const HASH_STORE_KEY = "sz5_data_hashes_v1";
+
+  function getSavedHashes() {
+    try { return JSON.parse(localStorage.getItem(HASH_STORE_KEY) || "{}") || {}; } catch (_) { return {}; }
+  }
+
+  function saveHash(key, hash) {
+    if (!hash) return;
+    try {
+      const cur = getSavedHashes();
+      cur[key] = hash;
+      localStorage.setItem(HASH_STORE_KEY, JSON.stringify(cur));
+    } catch (_) {}
+  }
+
+  function requestPersistentStorage() {
+    try {
+      if (navigator.storage && navigator.storage.persist) {
+        navigator.storage.persist().catch(() => {});
+      }
+    } catch (_) {}
+  }
+
+  async function readDataCache(url) {
+    if (!("caches" in window)) return null;
+    try {
+      const hit = await Promise.race([
+        caches.open(DATA_CACHE_NAME).then((c) => c.match(url)),
+        new Promise((r) => setTimeout(() => r(null), 1500)),
+      ]);
+      if (hit && hit.ok) return await hit.json();
+    } catch (_) {}
+    return null;
+  }
+
+  function writeDataCache(url, text) {
+    if (!("caches" in window)) return;
+    try {
+      caches.open(DATA_CACHE_NAME).then((c) => {
+        c.put(url, new Response(text, {
+          status: 200,
+          headers: { "Content-Type": "application/json; charset=utf-8" },
+        })).catch(() => {});
+      }).catch(() => {});
+    } catch (_) {}
+  }
+
+  async function checkIncrementalUpdates() {
+    try {
+      const resp = await fetch("./data/version.json?_t=" + Date.now(), { cache: "no-store" });
+      if (!resp.ok) return;
+      const remote = await resp.json();
+      const local = getSavedHashes();
+      let updatedAny = false;
+
+      if (remote.core && local.core && remote.core !== local.core) {
+        const txt = await xhrTextWithWatchdog("./data/core.json?_v=" + remote.core, remote.sizes?.core || 1600000, null, 1);
+        JSON.parse(txt);
+        writeDataCache("./data/core.json", txt);
+        saveHash("core", remote.core);
+        updatedAny = true;
+      } else if (remote.core && !local.core) {
+        saveHash("core", remote.core);
+      }
+
+      if (remote.thumbs && local.thumbs && remote.thumbs !== local.thumbs) {
+        const txt = await xhrTextWithWatchdog("./data/thumbs.json?_v=" + remote.thumbs, remote.sizes?.thumbs || 920000, null, 1);
+        JSON.parse(txt);
+        writeDataCache("./data/thumbs.json", txt);
+        saveHash("thumbs", remote.thumbs);
+        updatedAny = true;
+      } else if (remote.thumbs && !local.thumbs) {
+        saveHash("thumbs", remote.thumbs);
+      }
+
+      if (remote.deals_all && local.deals_all && remote.deals_all !== local.deals_all) {
+        // Invalidate cached deals_all only when its hash genuinely changed
+        if ("caches" in window) {
+          caches.open(DATA_CACHE_NAME).then((c) => c.delete("./data/deals_all.json")).catch(() => {});
+        }
+        saveHash("deals_all", "");
+      }
+
+      if (updatedAny) {
+        const toast = document.getElementById("sw-toast");
+        if (toast) {
+          const sp = toast.querySelector("span");
+          if (sp) sp.textContent = "检测到新月度实盘更新（已后台增量缓存）";
+          toast.classList.remove("hidden");
+        }
+      }
+    } catch (_) {}
+  }
+
+  function xhrTextWithWatchdog(url, expectedBytes, onProgress, attempt) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      const bustUrl = attempt > 1 ? url + (url.includes("?") ? "&" : "?") + "_r=" + Date.now() : url;
+      xhr.open("GET", bustUrl, true);
+      xhr.timeout = 22000;
+
+      let lastActive = Date.now();
+      let lastLoaded = 0;
+      let done = false;
+
+      const watchdog = setInterval(() => {
+        if (done) return;
+        const idleMs = Date.now() - lastActive;
+        if (idleMs >= 12000) {
+          done = true;
+          clearInterval(watchdog);
+          try { xhr.abort(); } catch (_) {}
+          reject(new Error("STALL_TIMEOUT"));
+        }
+      }, 2000);
+
+      xhr.onprogress = (e) => {
+        if (done) return;
+        if (e.loaded > lastLoaded) {
+          lastLoaded = e.loaded;
+          lastActive = Date.now();
+        }
+        const total = (e.lengthComputable && e.total > 0) ? Math.max(e.total, e.loaded) : Math.max(expectedBytes || 0, e.loaded);
+        const pct = total > 0
+          ? Math.min(94, Math.max(12, Math.round((e.loaded / total) * 90 + 6)))
+          : Math.min(90, 18 + Math.round(Math.log10(1 + e.loaded / 4096) * 28));
+        if (onProgress) {
+          onProgress({
+            pct,
+            loaded: e.loaded,
+            total,
+            stage: `已加载 ${fmtBytes(e.loaded)}${total ? " / 约 " + fmtBytes(total) : ""}${attempt > 1 ? `（第${attempt}次自动重连）` : ""}`,
+          });
+        }
+      };
+
+      xhr.onload = () => {
+        if (done) return;
+        done = true;
+        clearInterval(watchdog);
+        if (xhr.status >= 200 && xhr.status < 300) {
+          resolve(xhr.responseText);
+        } else {
+          reject(new Error("HTTP " + xhr.status));
+        }
+      };
+
+      xhr.onerror = () => {
+        if (done) return;
+        done = true;
+        clearInterval(watchdog);
+        reject(new Error("NETWORK_ERROR"));
+      };
+
+      xhr.ontimeout = () => {
+        if (done) return;
+        done = true;
+        clearInterval(watchdog);
+        reject(new Error("REQUEST_TIMEOUT"));
+      };
+
+      xhr.send();
+    });
+  }
+
   async function fetchJsonWithProgress(url, expectedBytes, onProgress) {
-    let creepPct = 10;
     const emit = (pct, loaded, total, stage) => {
       setTopProgress(pct, pct >= 100);
       if (onProgress) onProgress({ pct: Math.round(pct), loaded, total, stage });
     };
-    emit(creepPct, 0, expectedBytes, "正在连接服务器...");
 
-    // Gentle handshake creep so user never sees a frozen bar on slow cellular/GitHub CDN
-    let gotResponse = false;
-    const creepTimer = setInterval(() => {
-      if (gotResponse) return;
-      creepPct = Math.min(28, creepPct + 3);
-      emit(creepPct, 0, expectedBytes, "正在握手并请求数据（网络偏慢时请稍候）...");
-    }, 450);
+    // 1. Check local persistent Cache Storage first (0ms instant on repeat visits!)
+    const cached = await readDataCache(url);
+    if (cached) {
+      emit(100, expectedBytes, expectedBytes, "已从本地离线缓存秒开");
+      return cached;
+    }
 
-    try {
-      const resp = await fetch(url);
-      gotResponse = true;
-      clearInterval(creepTimer);
-      if (!resp.ok) throw new Error("HTTP " + resp.status);
+    emit(10, 0, expectedBytes, "正在连接服务器...");
 
-      const contentEncoding = (resp.headers.get("Content-Encoding") || "").toLowerCase();
-      const hdrLen = parseInt(resp.headers.get("Content-Length") || "0", 10);
-      // Note: ReadableStream yields DECOMPRESSED bytes; if gzip/br, use known uncompressed estimate
-      const totalEst = (!contentEncoding && hdrLen > 0) ? hdrLen : Math.max(expectedBytes || 0, hdrLen || 0);
-
-      if (!resp.body || !resp.body.getReader) {
-        emit(72, 0, totalEst, "正在下载并解析数据...");
-        const data = await resp.json();
-        emit(100, totalEst, totalEst, "加载完成");
-        return data;
-      }
-
-      const reader = resp.body.getReader();
-      const chunks = [];
-      let loaded = 0;
-      let lastEmitTs = 0;
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        chunks.push(value);
-        loaded += value.byteLength;
-        const now = Date.now();
-        if (now - lastEmitTs >= 80) {
-          lastEmitTs = now;
-          const pct = totalEst > 0
-            ? Math.min(94, Math.max(20, 18 + (loaded / totalEst) * 76))
-            : Math.min(92, 24 + Math.log10(1 + loaded / 4096) * 26);
-          emit(pct, loaded, totalEst, `已下载 ${fmtBytes(loaded)}${totalEst ? " / 约 " + fmtBytes(totalEst) : ""}`);
+    let lastErr = null;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        if (attempt > 1) {
+          emit(14, 0, expectedBytes, `检测到网络波动，正在自动重连 (${attempt}/3)...`);
+        }
+        const text = await xhrTextWithWatchdog(url, expectedBytes, (p) => emit(p.pct, p.loaded, p.total, p.stage), attempt);
+        emit(97, text.length, Math.max(text.length, expectedBytes || 0), "正在解析数据...");
+        const json = JSON.parse(text);
+        writeDataCache(url, text);
+        emit(100, text.length, text.length, "加载完成");
+        return json;
+      } catch (err) {
+        lastErr = err;
+        if (attempt < 3) {
+          await new Promise((r) => setTimeout(r, 600));
         }
       }
-
-      emit(96, loaded, Math.max(loaded, totalEst), "正在解析 JSON 与构建索引...");
-      const merged = new Uint8Array(loaded);
-      let pos = 0;
-      for (let i = 0; i < chunks.length; i++) {
-        merged.set(chunks[i], pos);
-        pos += chunks[i].byteLength;
-      }
-      const text = new TextDecoder("utf-8").decode(merged);
-      const json = JSON.parse(text);
-      emit(100, loaded, loaded, "加载完成");
-      return json;
-    } catch (err) {
-      clearInterval(creepTimer);
-      setTopProgress(100, true);
-      throw err;
     }
+    setTopProgress(100, true);
+    throw lastErr || new Error("下载失败");
   }
 
   /* =========================================================
@@ -1198,12 +1330,13 @@
             const isActive = l.id === selLid;
             return `
               <div class="bk-layout-card ${isActive ? "active" : ""}" onclick="selectLayout('${esc(l.id)}', true)">
-                <div class="bk-ly-thumb" ${l.img ? `onclick="event.stopPropagation();openLightboxByFile('${esc(l.img)}')"` : ""}>
+                <div class="bk-ly-thumb" style="position:relative;" ${l.img ? `onclick="event.stopPropagation();openLightboxByFile('${esc(l.img)}')"` : ""}>
                   ${l.img
-                    ? `<img src="${resolveThumb(l.img)}" alt="${esc(l.name)}" />`
-                    : `<span class="dot-swatch" style="background:${col};width:10px;height:10px;margin-bottom:4px;"></span>
+                    ? `<img src="${resolveThumb(l.img)}" alt="${esc(l.name)}" /><span style="position:absolute;right:2px;bottom:2px;background:rgba(48,114,246,0.88);color:#fff;font-size:9px;padding:1px 4px;border-radius:3px;">户型图</span>`
+                    : `<span class="dot-swatch" style="background:${col};width:10px;height:10px;margin-bottom:3px;"></span>
                        <span class="text-xs fw-700 tnum">${esc(shortLayoutLabel(l))}</span>
-                       <span style="font-size:10px;color:var(--muted);">${lst.count || 0}套</span>`
+                       <span style="font-size:10px;color:var(--muted);">${lst.count || 0}套</span>
+                       <span style="font-size:9px;color:var(--muted);opacity:0.75;">暂缺户型图</span>`
                   }
                 </div>
                 <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:3px;">
@@ -1936,6 +2069,7 @@
   async function boot() {
     loadPrefs();
     registerSW();
+    requestPersistentStorage();
     const updateBootUI = (title, pct, stage) => {
       const tEl = document.getElementById("boot-load-title");
       const pEl = document.getElementById("boot-load-pct");
@@ -1957,74 +2091,111 @@
         return;
       }
 
-      // Parallel preload: core.json (~1.59MB) + thumbs.json (~1.57MB) simultaneously for 2x faster startup!
+      // Parallel preload: core.json (~250KB gzip / 1.59MB raw) + compact thumbs.json (~891KB) via stall-proof XHR
       let coreLoaded = 0, thumbLoaded = 0;
       let corePct = 0, thumbPct = 0;
-      const CORE_EST = 1593283, THUMB_EST = 1644257, TOTAL_EST = CORE_EST + THUMB_EST;
-      const syncCombinedProgress = () => {
-        const pct = Math.min(99, Math.max(8, Math.round(corePct * 0.5 + thumbPct * 0.5)));
-        const got = coreLoaded + thumbLoaded;
-        const stage = got > 0
-          ? `已加载 ${fmtBytes(got)} / 约 ${fmtBytes(TOTAL_EST)}（数据 + 223张缩略图）`
-          : "正在并行拉取实盘数据与全部缩略图...";
-        updateBootUI("正在加载五大区实盘与全部图片...", pct, stage);
+      let coreStage = "", thumbStage = "";
+      let coreDone = false, appRendered = false;
+      const CORE_EST = 1593283, THUMB_EST = 913041, TOTAL_EST = CORE_EST + THUMB_EST;
+
+      const finishRender = () => {
+        if (appRendered || !STATE.core) return;
+        appRendered = true;
+        STATE.ready = true;
+        updateBootUI("加载完成", 100, "全部实盘就绪");
+
+        const qComp = params.get("comp");
+        const qDist = params.get("dist");
+        const qTab = params.get("tab");
+        const qPanel = params.get("panel");
+        const qLayout = params.get("layout");
+
+        if (qDist && DISTRICTS.includes(qDist)) STATE.district = qDist;
+
+        let initialComp = STATE.core.compounds.find((c) => c.id === "zhongyangjingcheng") || STATE.core.compounds[0];
+        if (qComp) {
+          const hit = STATE.core.compounds.find((c) => c.id === qComp || c.name === qComp);
+          if (hit) {
+            initialComp = hit;
+            STATE.view = "detail";
+            document.body.setAttribute("data-view", "detail");
+          }
+        }
+        STATE.selectedCompId = initialComp ? initialComp.id : "";
+        if (qLayout && initialComp && initialComp.layouts.some((l) => l.id === qLayout)) {
+          STATE.selectedLayoutId = qLayout;
+        }
+
+        renderHeaderMeta();
+        if (STATE.view === "detail" || window.innerWidth >= 960) {
+          ensureCompoundDeals(STATE.selectedCompId);
+        }
+        if (qTab && ["explore", "deals", "matrix", "newbuilds"].includes(qTab)) {
+          window.switchTab(qTab);
+        } else {
+          window.switchTab("explore");
+        }
+        if (qPanel && ["area", "price", "more", "sort"].includes(qPanel)) {
+          window.toggleFilterPanel(qPanel);
+        }
       };
 
-      const [coreData, thumbsData] = await Promise.all([
-        fetchJsonWithProgress("./data/core.json", CORE_EST, ({ pct, loaded }) => {
-          corePct = pct;
-          coreLoaded = loaded || coreLoaded;
-          syncCombinedProgress();
-        }),
-        fetchJsonWithProgress("./data/thumbs.json", THUMB_EST, ({ pct, loaded }) => {
-          thumbPct = pct;
-          thumbLoaded = loaded || thumbLoaded;
-          syncCombinedProgress();
-        }).catch((tErr) => {
-          window.__recordPwaError("Thumbs bundle fallback: " + tErr);
-          return {};
-        }),
-      ]);
+      window.skipThumbsWait = function () {
+        if (STATE.core && !appRendered) finishRender();
+      };
 
-      STATE.core = coreData;
-      STATE.thumbs = thumbsData || {};
-      STATE.ready = true;
-      updateBootUI("加载完成", 100, "全部实盘与 223 张缩略图就绪");
-
-      const qComp = params.get("comp");
-      const qDist = params.get("dist");
-      const qTab = params.get("tab");
-      const qPanel = params.get("panel");
-      const qLayout = params.get("layout");
-
-      if (qDist && DISTRICTS.includes(qDist)) STATE.district = qDist;
-
-      let initialComp = STATE.core.compounds.find((c) => c.id === "zhongyangjingcheng") || STATE.core.compounds[0];
-      if (qComp) {
-        const hit = STATE.core.compounds.find((c) => c.id === qComp || c.name === qComp);
-        if (hit) {
-          initialComp = hit;
-          STATE.view = "detail";
-          document.body.setAttribute("data-view", "detail");
+      const syncCombinedProgress = () => {
+        if (appRendered) return;
+        const pct = Math.min(99, Math.max(8, Math.round(corePct * 0.55 + thumbPct * 0.45)));
+        const got = coreLoaded + thumbLoaded;
+        const baseMsg = (coreStage.includes("重连") ? coreStage : (thumbStage.includes("重连") ? thumbStage : ""))
+          || (got > 0 ? `已加载 ${fmtBytes(got)} / 约 ${fmtBytes(TOTAL_EST)}（数据 + 223张缩略图）` : "正在连接服务器...");
+        const sEl = document.getElementById("boot-load-sub");
+        updateBootUI("正在加载五大区实盘与全部图片...", pct, baseMsg);
+        if (coreDone && sEl) {
+          sEl.innerHTML = `<span>${esc(baseMsg)}</span><button class="link-btn" type="button" onclick="skipThumbsWait()">先看数据（图片后台继续）›</button>`;
         }
-      }
-      STATE.selectedCompId = initialComp ? initialComp.id : "";
-      if (qLayout && initialComp && initialComp.layouts.some((l) => l.id === qLayout)) {
-        STATE.selectedLayoutId = qLayout;
-      }
+      };
 
-      renderHeaderMeta();
-      if (STATE.view === "detail" || window.innerWidth >= 960) {
-        ensureCompoundDeals(STATE.selectedCompId);
-      }
-      if (qTab && ["explore", "deals", "matrix", "newbuilds"].includes(qTab)) {
-        window.switchTab(qTab);
-      } else {
-        window.switchTab("explore");
-      }
-      if (qPanel && ["area", "price", "more", "sort"].includes(qPanel)) {
-        window.toggleFilterPanel(qPanel);
-      }
+      const corePromise = fetchJsonWithProgress("./data/core.json", CORE_EST, ({ pct, loaded, stage }) => {
+        corePct = pct;
+        coreLoaded = loaded || coreLoaded;
+        coreStage = stage || "";
+        syncCombinedProgress();
+      }).then((data) => {
+        STATE.core = data;
+        coreDone = true;
+        corePct = 100;
+        syncCombinedProgress();
+        return data;
+      });
+
+      const thumbsPromise = fetchJsonWithProgress("./data/thumbs.json", THUMB_EST, ({ pct, loaded, stage }) => {
+        thumbPct = pct;
+        thumbLoaded = loaded || thumbLoaded;
+        thumbStage = stage || "";
+        syncCombinedProgress();
+      }).then((tData) => {
+        STATE.thumbs = tData || {};
+        thumbPct = 100;
+        if (appRendered) {
+          // If user skipped ahead, seamlessly paint newly arrived thumbnails!
+          if (STATE.tab === "explore") {
+            renderFeedList();
+            if (STATE.view === "detail" || window.innerWidth >= 960) renderCompoundDetail();
+          }
+        }
+        return tData;
+      }).catch((tErr) => {
+        STATE.thumbs = {};
+        window.__recordPwaError("Thumbs bundle fallback: " + tErr);
+        return {};
+      });
+
+      await Promise.all([corePromise, thumbsPromise]);
+      finishRender();
+      // Background incremental check (~150B version.json): only re-downloads files whose hash changed!
+      setTimeout(() => checkIncrementalUpdates(), 1200);
     } catch (err) {
       window.__recordPwaError("Boot failed: " + err);
       document.getElementById("comp-feed").innerHTML = `

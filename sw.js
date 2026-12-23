@@ -1,12 +1,11 @@
-const CACHE_NAME = "sz5-pwa-v6-progress";
+const CACHE_NAME = "sz5-pwa-v7-fast";
+// Only precache lightweight app shell (~40KB) — NEVER fight page for MB-sized data downloads!
 const PRECACHE_URLS = [
   "./",
   "./index.html",
   "./styles.css",
   "./app.js",
   "./manifest.webmanifest",
-  "./data/core.json",
-  "./data/thumbs.json",
   "./icons/icon-192.png",
   "./icons/icon-512.png"
 ];
@@ -39,12 +38,14 @@ self.addEventListener("message", (event) => {
   }
 });
 
-async function networkFirst(req, fallbackUrl) {
+async function networkFirstShell(req, fallbackUrl) {
   const cache = await caches.open(CACHE_NAME);
   try {
     const netResp = await fetch(req);
     if (netResp && netResp.ok) {
-      cache.put(req, netResp.clone());
+      // Safe for small shell files only
+      const copy = netResp.clone();
+      cache.put(req, copy).catch(() => {});
     }
     return netResp;
   } catch (err) {
@@ -58,32 +59,23 @@ async function networkFirst(req, fallbackUrl) {
   }
 }
 
-async function cacheFirst(req) {
-  const cache = await caches.open(CACHE_NAME);
-  const cached = await cache.match(req);
-  if (cached) return cached;
-  const netResp = await fetch(req);
-  if (netResp && netResp.ok) {
-    cache.put(req, netResp.clone());
-  }
-  return netResp;
-}
-
 self.addEventListener("fetch", (event) => {
   const req = event.request;
   if (req.method !== "GET") return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
+  // NEVER intercept /data/ or /images/ with SW clone()/tee() — avoids Android WebView/VPN stream deadlocks!
+  // App.js manages /data/ caching directly via Cache Storage API after clean XHR completion.
+  if (url.pathname.includes("/data/") || url.pathname.includes("/images/")) {
+    return;
+  }
+
   if (req.mode === "navigate") {
-    event.respondWith(networkFirst(req, "./index.html"));
+    event.respondWith(networkFirstShell(req, "./index.html"));
     return;
   }
-  if (url.pathname.endsWith(".webp") || url.pathname.includes("/icons/")) {
-    event.respondWith(cacheFirst(req));
-    return;
-  }
-  if (url.pathname.endsWith(".json") || url.pathname.endsWith(".css") || url.pathname.endsWith(".js") || url.pathname.endsWith(".webmanifest")) {
-    event.respondWith(networkFirst(req));
+  if (url.pathname.endsWith(".css") || url.pathname.endsWith(".js") || url.pathname.endsWith(".webmanifest") || url.pathname.includes("/icons/")) {
+    event.respondWith(networkFirstShell(req));
   }
 });
