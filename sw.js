@@ -1,11 +1,11 @@
-const CACHE_NAME = "sz4-pwa-v1-430e9f52";
+const CACHE_NAME = "sz5-pwa-v4-1536485d";
 const PRECACHE_URLS = [
   "./",
   "./index.html",
   "./styles.css",
   "./app.js",
   "./manifest.webmanifest",
-  "./data/suzhou4.json",
+  "./data/core.json",
   "./icons/icon-192.png",
   "./icons/icon-512.png"
 ];
@@ -19,7 +19,9 @@ self.addEventListener("install", (event) => {
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches.keys().then(async (keys) => {
-      const oldKeys = keys.filter((k) => k.startsWith("sz4-pwa-") && k !== CACHE_NAME);
+      const oldKeys = keys.filter(
+        (k) => (k.startsWith("sz5-pwa-") || k.startsWith("sz4-pwa-") || k.startsWith("sip-pwa-")) && k !== CACHE_NAME
+      );
       await Promise.all(oldKeys.map((k) => caches.delete(k)));
       await self.clients.claim();
       if (oldKeys.length) {
@@ -31,14 +33,18 @@ self.addEventListener("activate", (event) => {
 });
 
 self.addEventListener("message", (event) => {
-  if (event.data && event.data.type === "SKIP_WAITING") self.skipWaiting();
+  if (event.data && event.data.type === "SKIP_WAITING") {
+    self.skipWaiting();
+  }
 });
 
 async function networkFirst(req, fallbackUrl) {
   const cache = await caches.open(CACHE_NAME);
   try {
     const netResp = await fetch(req);
-    if (netResp && netResp.ok) cache.put(req, netResp.clone());
+    if (netResp && netResp.ok) {
+      cache.put(req, netResp.clone());
+    }
     return netResp;
   } catch (err) {
     const cached = await cache.match(req);
@@ -56,7 +62,9 @@ async function cacheFirst(req) {
   const cached = await cache.match(req);
   if (cached) return cached;
   const netResp = await fetch(req);
-  if (netResp && netResp.ok) cache.put(req, netResp.clone());
+  if (netResp && netResp.ok) {
+    cache.put(req, netResp.clone());
+  }
   return netResp;
 }
 
@@ -65,8 +73,15 @@ self.addEventListener("fetch", (event) => {
   if (req.method !== "GET") return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
-  if (req.mode === "navigate") { event.respondWith(networkFirst(req, "./index.html")); return; }
-  if (url.pathname.endsWith(".webp") || url.pathname.includes("/icons/")) { event.respondWith(cacheFirst(req)); return; }
+
+  if (req.mode === "navigate") {
+    event.respondWith(networkFirst(req, "./index.html"));
+    return;
+  }
+  if (url.pathname.endsWith(".webp") || url.pathname.includes("/icons/")) {
+    event.respondWith(cacheFirst(req));
+    return;
+  }
   if (url.pathname.endsWith(".json") || url.pathname.endsWith(".css") || url.pathname.endsWith(".js") || url.pathname.endsWith(".webmanifest")) {
     event.respondWith(networkFirst(req));
   }
