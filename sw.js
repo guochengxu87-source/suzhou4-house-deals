@@ -1,4 +1,4 @@
-const CACHE_NAME = "sz5-pwa-v4-1536485d";
+const CACHE_NAME = "sz5-pwa-v5-beike";
 const PRECACHE_URLS = [
   "./",
   "./index.html",

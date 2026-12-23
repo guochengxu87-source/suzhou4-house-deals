@@ -3,14 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#0f172a" />
+  <meta name="theme-color" content="#ffffff" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="苏州实盘" />
-  <meta name="build-id" content="v4-1536485d" />
+  <meta name="build-id" content="v5-beike-ui" />
   <meta name="pwa-errors" id="pwa-errors-meta" content="0" />
-  <title>苏州五区实盘成交看板</title>
+  <title>苏州五区实盘 · 真实成交找房</title>
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
   <link rel="apple-touch-icon" href="./icons/icon-192.png" />
@@ -26,11 +26,11 @@
     window.addEventListener("unhandledrejection", function (e) { window.__recordPwaError(e.reason || "Unhandled rejection"); });
   </script>
 </head>
-<body data-theme="light" data-overflow="0">
-  <!-- Slim Sticky Header -->
-  <header class="app-header">
+<body data-theme="light" data-overflow="0" data-view="list">
+  <!-- Top Sticky App Header -->
+  <header class="app-header" id="app-header">
     <div class="container header-inner">
-      <div class="brand-group">
+      <div class="brand-group" onclick="goHomeFeed()" style="cursor:pointer;">
         <img src="./icons/icon-192.png" alt="苏州实盘" class="brand-icon" />
         <div class="brand-text">
           <div class="brand-title">苏州五区实盘</div>
@@ -39,95 +39,104 @@
       </div>
 
       <nav class="desktop-nav" aria-label="主导航">
-        <button class="nav-tab active" data-tab="explore" type="button" onclick="switchTab('explore')">选盘走势</button>
-        <button class="nav-tab" data-tab="matrix" type="button" onclick="switchTab('matrix')">板块梯队</button>
-        <button class="nav-tab" data-tab="deals" type="button" onclick="switchTab('deals')">实盘明细</button>
-        <button class="nav-tab" data-tab="newbuilds" type="button" onclick="switchTab('newbuilds')">新房/尾盘</button>
+        <button class="nav-tab active" data-tab="explore" type="button" onclick="switchTab('explore')">找小区</button>
+        <button class="nav-tab" data-tab="deals" type="button" onclick="switchTab('deals')">查成交</button>
+        <button class="nav-tab" data-tab="matrix" type="button" onclick="switchTab('matrix')">看行情</button>
+        <button class="nav-tab" data-tab="newbuilds" type="button" onclick="switchTab('newbuilds')">看新房</button>
       </nav>
 
       <div class="header-actions">
         <button id="theme-btn" class="icon-btn" type="button" onclick="toggleTheme()" aria-label="切换深浅色主题">🌙</button>
-        <button id="install-btn" class="pill-btn pill-primary" type="button" onclick="triggerInstall()">安装</button>
+        <button id="install-btn" class="bk-btn-sm bk-btn-primary" type="button" onclick="triggerInstall()">装到桌面</button>
       </div>
     </div>
   </header>
 
   <!-- Live SW Update Toast -->
   <div id="sw-toast" class="sw-toast hidden" role="status">
-    <span>发现最新 5 大区月度实盘与界面更新</span>
-    <button class="pill-btn pill-primary" type="button" onclick="applySwUpdate()">立即刷新</button>
+    <span>发现新版贝壳风格界面与最新行情</span>
+    <button class="bk-btn-sm bk-btn-primary" type="button" onclick="applySwUpdate()">立即刷新</button>
   </div>
 
   <!-- Main Workspace -->
   <main class="container main-shell">
-    <!-- TAB 1: Compound & Floorplan Explorer -->
+    <!-- TAB 1: Beike-Style Browse Feed + Compound Detail -->
     <section id="tab-explore" class="tab-panel">
-      <div class="explore-grid">
-        <!-- Desktop Persistent Sidebar / Mobile Slide-up Picker Sheet -->
-        <div id="picker-backdrop" class="picker-backdrop" onclick="if(event.target===this) closePickerSheet()">
-          <aside id="picker-sheet" class="card picker-sheet" aria-label="筛选与选择小区">
-            <div class="picker-head mobile-only">
-              <div>
-                <div class="picker-title">选择苏州五大区小区</div>
-                <div id="picker-sub-count" class="muted-text text-xs"></div>
-              </div>
-              <button class="pill-btn" type="button" onclick="closePickerSheet()">完成</button>
+      <div class="bk-layout">
+        <!-- Left/Primary: Browse Feed Pane (Full-screen on mobile list mode; persistent left list on desktop) -->
+        <div class="bk-feed-pane" id="bk-feed-pane">
+          <!-- Sticky Beike Search + 4-Column Dropdown Filter Bar -->
+          <div class="bk-sticky-bar">
+            <div class="bk-search-box">
+              <svg class="bk-search-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/></svg>
+              <input id="comp-search" type="search" class="bk-search-input" placeholder="搜小区名 / 板块 / 学区（支持全苏州 1,818 盘）" oninput="onSearchInput()" />
+              <button id="search-clear-btn" class="bk-clear-btn hidden" type="button" onclick="clearSearch()" aria-label="清空搜索">×</button>
             </div>
 
-            <div class="picker-controls">
-              <div id="picker-global-meta" class="muted-text text-xs desktop-only"></div>
-              <div class="search-row">
-                <input id="comp-search" type="search" class="text-input" placeholder="搜小区 / 学区 / 户型" oninput="onFilterChange()" />
-                <select id="budget-filter" class="select-input" onchange="onFilterChange()">
-                  <option value="all">全部总价</option>
-                  <option value="200-500">200–500万</option>
-                  <option value="u200">200万内</option>
-                  <option value="200-350">200–350万</option>
-                  <option value="350-500">350–500万</option>
-                  <option value="500-800">500–800万</option>
-                  <option value="800p">800万+</option>
-                </select>
-              </div>
-              <div id="district-pills" class="chip-scroll"></div>
-              <div id="sector-pills" class="chip-scroll"></div>
+            <!-- 4-Column Beike Dropdown Trigger Bar -->
+            <div class="bk-filter-bar" role="tablist" aria-label="筛选栏">
+              <button class="bk-filter-trigger" id="flt-btn-area" type="button" onclick="toggleFilterPanel('area')">
+                <span class="bk-ft-label" id="flt-lbl-area">区域</span><span class="bk-caret">▾</span>
+              </button>
+              <button class="bk-filter-trigger" id="flt-btn-price" type="button" onclick="toggleFilterPanel('price')">
+                <span class="bk-ft-label" id="flt-lbl-price">总价</span><span class="bk-caret">▾</span>
+              </button>
+              <button class="bk-filter-trigger" id="flt-btn-more" type="button" onclick="toggleFilterPanel('more')">
+                <span class="bk-ft-label" id="flt-lbl-more">两卫/筛选</span><span class="bk-caret">▾</span>
+              </button>
+              <button class="bk-filter-trigger" id="flt-btn-sort" type="button" onclick="toggleFilterPanel('sort')">
+                <span class="bk-ft-label" id="flt-lbl-sort">排序</span><span class="bk-caret">▾</span>
+              </button>
             </div>
 
-            <div id="comp-dir" class="dir-list"></div>
-          </aside>
+            <!-- Quick 1-Tap Shortcut Tags (Beike style) -->
+            <div class="bk-quick-tags" id="bk-quick-tags"></div>
+          </div>
+
+          <!-- Active Filter Summary Count Bar -->
+          <div class="bk-feed-meta" id="bk-feed-meta"></div>
+
+          <!-- Beike-Style Compound Feed List -->
+          <div class="bk-feed-list" id="comp-feed"></div>
         </div>
 
-        <!-- Focused Compound View -->
-        <div id="comp-detail" class="detail-pane"></div>
+        <!-- Right/Secondary: Beike-Style Compound Detail Page -->
+        <div class="bk-detail-pane" id="comp-detail"></div>
       </div>
     </section>
 
-    <!-- TAB 2: Sector Matrix & Budget Reverse Picker -->
-    <section id="tab-matrix" class="tab-panel hidden"></section>
-
-    <!-- TAB 3: Full Closed Deals Database -->
+    <!-- TAB 2: Full Closed Deals Ledger -->
     <section id="tab-deals" class="tab-panel hidden"></section>
+
+    <!-- TAB 3: District/Sector Market Ladder & Budget Picker -->
+    <section id="tab-matrix" class="tab-panel hidden"></section>
 
     <!-- TAB 4: Isolated New-Build & Clearance Reference -->
     <section id="tab-newbuilds" class="tab-panel hidden"></section>
   </main>
 
+  <!-- Beike Dropdown Filter Backdrop & Sheet -->
+  <div id="bk-dropdown-backdrop" class="bk-dd-backdrop" onclick="if(event.target===this) closeFilterPanel()">
+    <div class="bk-dd-panel" id="bk-dd-panel"></div>
+  </div>
+
   <!-- Mobile Fixed Bottom Navigation (< 960px) -->
-  <nav class="bottom-nav mobile-only" aria-label="手机底部导航">
+  <nav class="bottom-nav mobile-only" id="bottom-nav" aria-label="手机底部导航">
     <button class="bottom-item active" data-tab="explore" type="button" onclick="switchTab('explore')">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"/></svg>
-      <span>选盘走势</span>
-    </button>
-    <button class="bottom-item" data-tab="matrix" type="button" onclick="switchTab('matrix')">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19h16M4 15h4v4H4v-4zm6-5h4v9h-4v-9zm6-6h4v15h-4V4z"/></svg>
-      <span>板块梯队</span>
+      <span>找小区</span>
     </button>
     <button class="bottom-item" data-tab="deals" type="button" onclick="switchTab('deals')">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
-      <span>实盘明细</span>
+      <span>查成交</span>
+    </button>
+    <button class="bottom-item" data-tab="matrix" type="button" onclick="switchTab('matrix')">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19h16M4 15h4v4H4v-4zm6-5h4v9h-4v-9zm6-6h4v15h-4V4z"/></svg>
+      <span>看行情</span>
     </button>
     <button class="bottom-item" data-tab="newbuilds" type="button" onclick="switchTab('newbuilds')">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"/></svg>
-      <span>新房/尾盘</span>
+      <span>看新房</span>
     </button>
   </nav>
 
@@ -137,16 +146,16 @@
       <div class="modal-head">
         <div id="lb-caption" class="lb-caption"></div>
         <div class="lb-actions">
-          <button id="lb-zoom-btn" class="pill-btn" type="button" onclick="toggleLightboxZoom()">放大</button>
-          <button class="pill-btn" type="button" onclick="stepLightbox(-1)">上一张</button>
-          <button class="pill-btn" type="button" onclick="stepLightbox(1)">下一张</button>
-          <button class="pill-btn pill-danger" type="button" onclick="closeLightbox()">关闭</button>
+          <button id="lb-zoom-btn" class="bk-btn-sm" type="button" onclick="toggleLightboxZoom()">放大</button>
+          <button class="bk-btn-sm" type="button" onclick="stepLightbox(-1)">上一张</button>
+          <button class="bk-btn-sm" type="button" onclick="stepLightbox(1)">下一张</button>
+          <button class="bk-btn-sm bk-btn-danger" type="button" onclick="closeLightbox()">关闭</button>
         </div>
       </div>
       <div id="lb-stage" class="lb-stage">
         <img id="lb-img" src="" alt="" onclick="toggleLightboxZoom()" />
       </div>
-      <div class="muted-text text-xs lb-hint">左右滑动切图 · 点击图片放大查看表格细节</div>
+      <div class="muted-text text-xs lb-hint">左右滑动切图 · 点击图片放大查看户型与表格细节</div>
     </div>
   </div>
 
@@ -154,13 +163,13 @@
   <div id="install-modal" class="modal-backdrop" onclick="if(event.target===this) closeInstallModal()">
     <div class="modal-card install-card">
       <div class="modal-head">
-        <div class="picker-title">添加到安卓桌面（独立 App）</div>
-        <button class="pill-btn" type="button" onclick="closeInstallModal()">知道了</button>
+        <div class="fw-700" style="font-size:15px;">添加到安卓桌面（像独立 App 一样打开）</div>
+        <button class="bk-btn-sm" type="button" onclick="closeInstallModal()">知道了</button>
       </div>
       <div class="install-steps">
         <p><strong>Chrome / Edge：</strong>点击右上角 <code>⋮</code> → 选择 <strong>「安装应用」</strong> 或 <strong>「添加到主屏幕」</strong>。</p>
         <p><strong>华为 / 小米 / vivo 等系统浏览器：</strong>点击底部 <code>≡</code> → 工具箱/更多 → <strong>「添加到桌面」</strong>。</p>
-        <p class="muted-text">装好后支持全屏无地址栏与离线缓存，每月更新后打开会提示刷新同步最新行情。</p>
+        <p class="muted-text">支持全屏无地址栏、离线缓存与安卓返回键自然回退列表。</p>
       </div>
     </div>
   </div>

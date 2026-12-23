@@ -2,8 +2,8 @@
   "use strict";
 
   const CHART_COLORS = [
-    "#2563eb",
-    "#10b981",
+    "#3072f6",
+    "#00ae66",
     "#f59e0b",
     "#8b5cf6",
     "#ec4899",
@@ -12,19 +12,45 @@
 
   const DISTRICTS = ["工业园区", "吴中区", "姑苏区", "吴江区", "相城区"];
 
+  const BUDGET_OPTS = [
+    ["all", "不限总价"],
+    ["200-500", "200–500万"],
+    ["u200", "200万内"],
+    ["200-350", "200–350万"],
+    ["350-500", "350–500万"],
+    ["500-800", "500–800万"],
+    ["800p", "800万+"],
+  ];
+
+  const SORT_OPTS = [
+    ["deals_desc", "成交量最高（默认）"],
+    ["unit_asc", "单价从低到高"],
+    ["unit_desc", "单价从高到低"],
+    ["total_asc", "总价从低到高"],
+    ["total_desc", "总价从高到低"],
+  ];
+
   const STATE = {
     core: null,
-    tab: "explore",
-    compSubTab: "layouts",   // 'layouts' | 'review' | 'deals' | 'gallery'
-    matrixSubTab: "sectors", // 'sectors' | 'budget' | 'peers'
+    tab: "explore",          // 'explore' | 'deals' | 'matrix' | 'newbuilds'
+    view: "list",            // 'list' | 'detail' (mobile master-detail)
+    feedScrollY: 0,
+    openPanel: "",           // '' | 'area' | 'price' | 'more' | 'sort'
+    pendingDistrict: "全部",
     district: "全部",
     sector: "全部",
     budget: "all",
+    dualOnly: false,
+    hasImgOnly: false,
+    favOnly: false,
+    sortBy: "deals_desc",
     query: "",
+    feedLimit: 40,
     selectedCompId: "",
     selectedLayoutId: "all",
-    chartMetric: "total",    // 'total' | 'unit' (per user request: default total-price trend, switchable to unit price)
+    chartMetric: "total",
     showAllCompDeals: false,
+    activeAnchor: "trend",
     dealsCache: {},
     dealsLoadingId: "",
     allDealsCache: null,
@@ -32,6 +58,7 @@
     dealsPage: 1,
     dealsFilterOpen: false,
     dealsFilter: { district: "全部", sector: "全部", compound: "全部", year: "全部", areaBucket: "all", q: "", sortBy: "date_desc" },
+    matrixSubTab: "sectors",
     matrixDistrict: "全部",
     matrixBudget: "200-500",
     nbDistrict: "全部",
@@ -118,7 +145,7 @@
       const vw = window.innerWidth;
       let ov = document.documentElement.scrollWidth > vw + 1;
       if (!ov) {
-        const nodes = document.querySelectorAll("header, main, nav, .card, .chart-wrap, .hairline-row");
+        const nodes = document.querySelectorAll("header, main, nav, .card, .chart-wrap, .bk-card-item");
         for (let i = 0; i < nodes.length; i++) {
           const el = nodes[i];
           if (el.offsetParent === null && getComputedStyle(el).position !== "fixed") continue;
@@ -143,18 +170,32 @@
     return true;
   }
 
+  function shortDistrict(d) {
+    if (d === "工业园区") return "园区";
+    return String(d || "").replace(/区$/, "");
+  }
+
+  function hasFloorplanOrImg(c) {
+    return (c.images || []).some((im) => im.kind !== "table") || (c.layouts || []).some((l) => l.img);
+  }
+
+  function getCompCoverImg(c) {
+    const fp = (c.images || []).find((im) => im.kind === "floorplan")
+      || (c.images || []).find((im) => im.kind !== "table");
+    if (fp && fp.file) return fp.file;
+    const ly = (c.layouts || []).find((l) => l.img);
+    return ly ? ly.img : "";
+  }
+
   function getFilteredCompounds() {
     const comps = STATE.core ? STATE.core.compounds : [];
     const q = STATE.query.trim().toLowerCase();
-    return comps.filter((c) => {
-      if (STATE.district === "★ 收藏") {
-        if (!STATE.favorites.includes(c.id)) return false;
-      } else if (STATE.district !== "全部" && c.district !== STATE.district) {
-        return false;
-      }
-      if (STATE.sector !== "全部" && c.sector !== STATE.sector) {
-        return false;
-      }
+    const list = comps.filter((c) => {
+      if (STATE.favOnly && !STATE.favorites.includes(c.id)) return false;
+      if (STATE.district !== "全部" && c.district !== STATE.district) return false;
+      if (STATE.sector !== "全部" && c.sector !== STATE.sector) return false;
+      if (STATE.dualOnly && !c.dual_bath_ok) return false;
+      if (STATE.hasImgOnly && !hasFloorplanOrImg(c)) return false;
       const st = c.stats || {};
       if (!matchBudget(st.total_min, st.total_max, STATE.budget)) return false;
       if (!q) return true;
@@ -164,126 +205,464 @@
       ].join(" ").toLowerCase();
       return blob.includes(q);
     });
+
+    if (STATE.sortBy === "deals_desc") list.sort((a, b) => (b.stats?.count || 0) - (a.stats?.count || 0));
+    if (STATE.sortBy === "unit_asc") list.sort((a, b) => (a.stats?.unit_med || 99) - (b.stats?.unit_med || 99));
+    if (STATE.sortBy === "unit_desc") list.sort((a, b) => (b.stats?.unit_med || 0) - (a.stats?.unit_med || 0));
+    if (STATE.sortBy === "total_asc") list.sort((a, b) => (a.stats?.total_med || 9999) - (b.stats?.total_med || 9999));
+    if (STATE.sortBy === "total_desc") list.sort((a, b) => (b.stats?.total_med || 0) - (a.stats?.total_med || 0));
+    return list;
   }
 
   function renderHeaderMeta() {
     const m = STATE.core.meta;
     const cutoff = (m.date_range || "").split("至").pop().trim();
     const lbl = document.getElementById("cutoff-label");
-    if (lbl) lbl.textContent = `纯成交价 · ${m.total_deals}套 · 5大区(${m.total_compounds_covered}盘) · 截至${cutoff.slice(2)}`;
-    const gm = document.getElementById("picker-global-meta");
-    if (gm) gm.textContent = `5区全库 ${m.total_deals} 套 · ${m.core_compounds_count} 主力盘`;
+    if (lbl) lbl.textContent = `纯实盘 · ${m.total_deals}套 · 5大区(${m.total_compounds_covered}盘) · 截至${cutoff.slice(2)}`;
   }
 
-  function renderDistrictPills() {
-    const el = document.getElementById("district-pills");
+  /* =========================================================
+     BEIKE 4-COLUMN DROPDOWN FILTER BAR & QUICK TAGS
+     ========================================================= */
+  function updateFilterTriggers() {
+    const areaLbl = STATE.sector !== "全部" ? STATE.sector : (STATE.district !== "全部" ? STATE.district : "区域");
+    const priceObj = BUDGET_OPTS.find((x) => x[0] === STATE.budget);
+    const priceLbl = STATE.budget === "all" ? "总价" : (priceObj ? priceObj[1] : "总价");
+    const moreCnt = [STATE.dualOnly, STATE.hasImgOnly, STATE.favOnly].filter(Boolean).length;
+    const moreLbl = moreCnt ? `已选(${moreCnt})` : "两卫/筛选";
+    const sortObj = SORT_OPTS.find((x) => x[0] === STATE.sortBy);
+    const sortLbl = STATE.sortBy === "deals_desc" ? "排序" : (sortObj ? sortObj[1].replace("（默认）", "") : "排序");
+
+    const map = [
+      ["area", areaLbl, STATE.district !== "全部" || STATE.sector !== "全部"],
+      ["price", priceLbl, STATE.budget !== "all"],
+      ["more", moreLbl, moreCnt > 0],
+      ["sort", sortLbl, STATE.sortBy !== "deals_desc"],
+    ];
+    map.forEach(([k, text, hasVal]) => {
+      const btn = document.getElementById("flt-btn-" + k);
+      const lbl = document.getElementById("flt-lbl-" + k);
+      if (lbl) lbl.textContent = text;
+      if (btn) {
+        btn.classList.toggle("has-val", hasVal);
+        btn.classList.toggle("open", STATE.openPanel === k);
+      }
+    });
+  }
+
+  function renderQuickTags() {
+    const el = document.getElementById("bk-quick-tags");
     if (!el) return;
-    const dc = STATE.core.meta.district_core_counts || {};
-    const items = ["全部", "★ 收藏", ...DISTRICTS];
-    el.innerHTML = items.map((d) => {
-      const cnt = d === "全部" ? STATE.core.meta.core_compounds_count
-        : d === "★ 收藏" ? STATE.favorites.length
-        : (dc[d] || 0);
-      const label = d === "全部" ? `全部5区(${cnt})` : `${d}(${cnt})`;
-      return `<button class="pill-btn ${STATE.district === d ? "active" : ""}" type="button" onclick="setDistrict('${esc(d)}')">${esc(label)}</button>`;
-    }).join("");
+    const is200Dual = STATE.budget === "200-500" && STATE.dualOnly;
+    const tags = [
+      `<button class="bk-qtag bk-qtag-green ${is200Dual ? "active" : ""}" type="button" onclick="quickPreset200Dual()">✓ 200-500万双卫</button>`,
+      ...DISTRICTS.map((d) =>
+        `<button class="bk-qtag ${STATE.district === d && STATE.sector === "全部" ? "active" : ""}" type="button" onclick="quickToggleDistrict('${esc(d)}')">${esc(d)}</button>`
+      ),
+      `<button class="bk-qtag ${STATE.hasImgOnly ? "active" : ""}" type="button" onclick="quickToggleFlag('hasImgOnly')">有户型图</button>`,
+      `<button class="bk-qtag ${STATE.favOnly ? "active" : ""}" type="button" onclick="quickToggleFlag('favOnly')">★ 收藏(${STATE.favorites.length})</button>`,
+    ];
+    el.innerHTML = tags.join("");
   }
 
-  function renderSectorPills() {
+  window.quickPreset200Dual = function () {
+    if (STATE.budget === "200-500" && STATE.dualOnly) {
+      STATE.budget = "all";
+      STATE.dualOnly = false;
+    } else {
+      STATE.budget = "200-500";
+      STATE.dualOnly = true;
+    }
+    STATE.feedLimit = 40;
+    refreshFeedUI();
+  };
+
+  window.quickToggleDistrict = function (d) {
+    if (STATE.district === d && STATE.sector === "全部") {
+      STATE.district = "全部";
+    } else {
+      STATE.district = d;
+      STATE.sector = "全部";
+    }
+    STATE.feedLimit = 40;
+    refreshFeedUI();
+  };
+
+  window.quickToggleFlag = function (key) {
+    STATE[key] = !STATE[key];
+    STATE.feedLimit = 40;
+    refreshFeedUI();
+  };
+
+  window.toggleFilterPanel = function (panel) {
+    if (STATE.openPanel === panel) {
+      closeFilterPanel();
+      return;
+    }
+    STATE.openPanel = panel;
+    if (panel === "area") STATE.pendingDistrict = STATE.district;
+    updateFilterTriggers();
+    renderFilterDropdown();
+    document.getElementById("bk-dropdown-backdrop").classList.add("open");
+  };
+
+  window.closeFilterPanel = function () {
+    STATE.openPanel = "";
+    document.getElementById("bk-dropdown-backdrop").classList.remove("open");
+    updateFilterTriggers();
+  };
+
+  function renderFilterDropdown() {
+    const panel = document.getElementById("bk-dd-panel");
+    const kind = STATE.openPanel;
     const comps = STATE.core.compounds;
-    const scoped = (STATE.district === "全部" || STATE.district === "★ 收藏")
-      ? comps
-      : comps.filter((c) => c.district === STATE.district);
-    const secs = ["全部", ...Array.from(new Set(scoped.map((c) => c.sector)))];
-    if (!secs.includes(STATE.sector)) STATE.sector = "全部";
-    document.getElementById("sector-pills").innerHTML = secs.map((s) => `
-      <button class="pill-btn ${STATE.sector === s ? "active" : ""}" type="button" onclick="setSector('${esc(s)}')">${esc(s)}</button>
-    `).join("");
+
+    if (kind === "area") {
+      const pd = STATE.pendingDistrict;
+      const dc = STATE.core.meta.district_core_counts || {};
+      const scopedComps = pd === "全部" ? comps : comps.filter((c) => c.district === pd);
+      const secCounts = {};
+      scopedComps.forEach((c) => { secCounts[c.sector] = (secCounts[c.sector] || 0) + 1; });
+      const secs = Object.keys(secCounts).sort((a, b) => secCounts[b] - secCounts[a]);
+
+      panel.innerHTML = `
+        <div class="bk-cascade">
+          <div class="bk-cascade-left">
+            ${["全部", ...DISTRICTS].map((d) => {
+              const cnt = d === "全部" ? comps.length : (dc[d] || 0);
+              return `<button class="bk-opt-item ${pd === d ? "active" : ""}" type="button" onclick="pickPendingDistrict('${esc(d)}')">
+                <span>${d === "全部" ? "全部5区" : esc(d)}</span>
+                <span class="muted-text text-xs tnum">${cnt}</span>
+              </button>`;
+            }).join("")}
+          </div>
+          <div class="bk-cascade-right">
+            <button class="bk-opt-item ${STATE.district === pd && STATE.sector === "全部" ? "active" : ""}" type="button" onclick="applyArea('${esc(pd)}','全部')">
+              <span>${pd === "全部" ? "全苏州不限板块" : esc(pd) + "·不限板块"}</span>
+              <span class="muted-text text-xs tnum">${scopedComps.length}盘</span>
+            </button>
+            ${secs.map((s) => `
+              <button class="bk-opt-item ${STATE.district === pd && STATE.sector === s ? "active" : ""}" type="button" onclick="applyArea('${esc(pd)}','${esc(s)}')">
+                <span>${esc(s)}</span>
+                <span class="muted-text text-xs tnum">${secCounts[s]}盘</span>
+              </button>
+            `).join("")}
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    if (kind === "price") {
+      panel.innerHTML = `
+        <div class="bk-dd-grid">
+          <div class="fw-700 text-sm">按实盘总价预算筛选</div>
+          <div class="bk-chip-grid">
+            ${BUDGET_OPTS.map(([k, lbl]) => `
+              <button class="bk-chip-opt ${STATE.budget === k ? "active" : ""}" type="button" onclick="applyPrice('${k}')">${lbl}</button>
+            `).join("")}
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    if (kind === "more") {
+      panel.innerHTML = `
+        <div class="bk-dd-grid">
+          <div class="fw-700 text-sm">房型特色与关注</div>
+          <div class="bk-chip-grid">
+            <button class="bk-chip-opt ${STATE.dualOnly ? "active" : ""}" type="button" onclick="toggleMoreOpt('dualOnly')">✓ 仅双卫/独卫</button>
+            <button class="bk-chip-opt ${STATE.hasImgOnly ? "active" : ""}" type="button" onclick="toggleMoreOpt('hasImgOnly')">有实拍户型图</button>
+            <button class="bk-chip-opt ${STATE.favOnly ? "active" : ""}" type="button" onclick="toggleMoreOpt('favOnly')">★ 我的收藏(${STATE.favorites.length})</button>
+          </div>
+        </div>
+        <div class="bk-dd-footer">
+          <button class="bk-dd-reset" type="button" onclick="resetMoreOpts()">重置</button>
+          <button class="bk-dd-confirm" type="button" onclick="closeFilterPanel()">确定查看</button>
+        </div>
+      `;
+      return;
+    }
+
+    if (kind === "sort") {
+      panel.innerHTML = `
+        <div style="overflow-y:auto;">
+          ${SORT_OPTS.map(([k, lbl]) => `
+            <button class="bk-opt-item ${STATE.sortBy === k ? "active" : ""}" type="button" onclick="applySort('${k}')">
+              <span>${lbl}</span>
+              ${STATE.sortBy === k ? `<span style="color:var(--primary);">✓</span>` : ""}
+            </button>
+          `).join("")}
+        </div>
+      `;
+    }
   }
 
-  window.setDistrict = function (d) {
+  window.pickPendingDistrict = function (d) {
+    STATE.pendingDistrict = d;
+    renderFilterDropdown();
+  };
+
+  window.applyArea = function (d, s) {
     STATE.district = d;
-    STATE.sector = "全部";
-    onFilterChange();
-  };
-
-  window.setSector = function (s) {
     STATE.sector = s;
-    onFilterChange();
+    STATE.feedLimit = 40;
+    closeFilterPanel();
+    refreshFeedUI();
   };
 
-  window.onFilterChange = function () {
-    const sEl = document.getElementById("comp-search");
-    const bEl = document.getElementById("budget-filter");
-    STATE.query = sEl ? sEl.value : "";
-    STATE.budget = bEl ? bEl.value : "all";
-    renderDistrictPills();
-    renderSectorPills();
+  window.applyPrice = function (k) {
+    STATE.budget = k;
+    STATE.feedLimit = 40;
+    closeFilterPanel();
+    refreshFeedUI();
+  };
+
+  window.toggleMoreOpt = function (key) {
+    STATE[key] = !STATE[key];
+    STATE.feedLimit = 40;
+    renderFilterDropdown();
+    refreshFeedUI();
+  };
+
+  window.resetMoreOpts = function () {
+    STATE.dualOnly = false;
+    STATE.hasImgOnly = false;
+    STATE.favOnly = false;
+    STATE.feedLimit = 40;
+    renderFilterDropdown();
+    refreshFeedUI();
+  };
+
+  window.applySort = function (k) {
+    STATE.sortBy = k;
+    STATE.feedLimit = 40;
+    closeFilterPanel();
+    refreshFeedUI();
+  };
+
+  window.onSearchInput = function () {
+    const inp = document.getElementById("comp-search");
+    STATE.query = inp ? inp.value : "";
+    const clr = document.getElementById("search-clear-btn");
+    if (clr) clr.classList.toggle("hidden", !STATE.query);
+    STATE.feedLimit = 40;
+    refreshFeedUI();
+  };
+
+  window.clearSearch = function () {
+    const inp = document.getElementById("comp-search");
+    if (inp) inp.value = "";
+    STATE.query = "";
+    const clr = document.getElementById("search-clear-btn");
+    if (clr) clr.classList.add("hidden");
+    refreshFeedUI();
+  };
+
+  window.resetAllFilters = function () {
+    STATE.district = "全部";
+    STATE.sector = "全部";
+    STATE.budget = "all";
+    STATE.dualOnly = false;
+    STATE.hasImgOnly = false;
+    STATE.favOnly = false;
+    STATE.sortBy = "deals_desc";
+    STATE.query = "";
+    const inp = document.getElementById("comp-search");
+    if (inp) inp.value = "";
+    const clr = document.getElementById("search-clear-btn");
+    if (clr) clr.classList.add("hidden");
+    refreshFeedUI();
+  };
+
+  function refreshFeedUI() {
+    updateFilterTriggers();
+    renderQuickTags();
+    renderFeedList();
+  }
+
+  /* =========================================================
+     BEIKE COMPOUND FEED RENDERING
+     ========================================================= */
+  function renderFeedList() {
     const list = getFilteredCompounds();
-    if (list.length && !list.some((c) => c.id === STATE.selectedCompId)) {
+    const q = STATE.query.trim().toLowerCase();
+    const hasFilter = STATE.district !== "全部" || STATE.sector !== "全部" || STATE.budget !== "all" || STATE.dualOnly || STATE.hasImgOnly || STATE.favOnly || !!q;
+
+    // Also find matching peer compounds if user typed a search query!
+    let peerHits = [];
+    if (q.length >= 1) {
+      peerHits = STATE.core.peers.filter((p) => {
+        if (STATE.district !== "全部" && p.district !== STATE.district) return false;
+        return (p.compound + " " + p.sector + " " + p.district).toLowerCase().includes(q);
+      }).slice(0, 20);
+    }
+
+    const metaEl = document.getElementById("bk-feed-meta");
+    if (metaEl) {
+      metaEl.innerHTML = `
+        <span class="tnum">为您找到 <strong style="color:var(--ink);">${list.length}</strong> 个主力深度小区${peerHits.length ? ` + ${peerHits.length} 个参照盘` : ""}</span>
+        ${hasFilter ? `<button class="link-btn" type="button" onclick="resetAllFilters()">清空条件</button>` : `<span class="tnum">共 ${STATE.core.meta.total_deals} 套实盘</span>`}
+      `;
+    }
+
+    const feedEl = document.getElementById("comp-feed");
+    if (!list.length && !peerHits.length) {
+      feedEl.innerHTML = `
+        <div style="padding:36px 16px;text-align:center;">
+          <div class="fw-600" style="margin-bottom:6px;">没有找到符合条件的小区</div>
+          <div class="text-xs muted-text" style="margin-bottom:12px;">可以放宽总价范围或切换大区重试</div>
+          <button class="bk-btn-sm bk-btn-primary" type="button" onclick="resetAllFilters()">重置全部筛选</button>
+        </div>
+      `;
+      checkOverflow();
+      return;
+    }
+
+    const visible = list.slice(0, STATE.feedLimit);
+    let html = visible.map((c) => {
+      const st = c.stats || {};
+      const cover = getCompCoverImg(c);
+      const isFav = STATE.favorites.includes(c.id);
+      const isSelDesk = c.id === STATE.selectedCompId;
+      const thumbHtml = cover
+        ? `<img src="${resolveAsset(cover)}" alt="${esc(c.name)}" loading="lazy" /><span class="bk-thumb-badge">${esc(shortDistrict(c.district))}</span>`
+        : `<div class="bk-thumb-placeholder">
+             <div class="bk-thumb-ph-dist">${esc(c.district)}</div>
+             <div class="bk-thumb-ph-cnt tnum">${st.count || 0}套</div>
+             <div class="bk-thumb-ph-sub">近3年实盘</div>
+           </div>`;
+
+      const tags = [];
+      if (c.dual_bath_ok) tags.push(`<span class="bk-tag bk-tag-green">双卫含独卫</span>`);
+      if (cover) tags.push(`<span class="bk-tag bk-tag-blue">有户型图</span>`);
+      if ((st.count || 0) >= 25) tags.push(`<span class="bk-tag bk-tag-amber">热门高成交</span>`);
+      tags.push(`<span class="bk-tag">${c.layouts.length}个户型档</span>`);
+
+      return `
+        <article class="bk-card-item ${isSelDesk ? "selected-desk" : ""}" onclick="openCompound('${esc(c.id)}')">
+          <div class="bk-thumb-box">${thumbHtml}</div>
+          <div class="bk-card-body">
+            <div class="bk-card-title-row">
+              <div class="bk-card-name">${isFav ? "★ " : ""}${esc(c.name)}</div>
+            </div>
+            <div class="bk-card-sub">${esc(c.district)} · ${esc(c.sector)} · ${st.count || 0}套实盘</div>
+            <div class="bk-tag-row">${tags.slice(0, 3).join("")}</div>
+            <div class="bk-price-row tnum">
+              <div>
+                <span class="bk-price-main">${st.total_med ?? "—"}<span class="bk-price-unit-sm">万</span></span>
+                <span class="bk-price-sub" style="margin-left:6px;">${st.unit_med ?? "—"}万/㎡</span>
+              </div>
+              <span class="bk-price-sub">${st.total_min ?? "—"}–${st.total_max ?? "—"}万</span>
+            </div>
+          </div>
+        </article>
+      `;
+    }).join("");
+
+    if (list.length > STATE.feedLimit) {
+      html += `
+        <div style="padding:14px 0;text-align:center;">
+          <button class="bk-btn-sm" type="button" onclick="loadMoreFeed()">加载更多小区（已显示 ${visible.length}/${list.length}）</button>
+        </div>
+      `;
+    }
+
+    if (peerHits.length) {
+      html += `<div class="bk-peer-divider">更多参照小区（点击查看逐套真实成交）</div>`;
+      html += peerHits.map((p) => `
+        <article class="bk-card-item" onclick="jumpToDealsCompound('${esc(p.compound)}','${esc(p.district)}')">
+          <div class="bk-thumb-box">
+            <div class="bk-thumb-placeholder">
+              <div class="bk-thumb-ph-dist">${esc(p.district)}</div>
+              <div class="bk-thumb-ph-cnt tnum">${p.stats.count}套</div>
+              <div class="bk-thumb-ph-sub">参照盘</div>
+            </div>
+          </div>
+          <div class="bk-card-body">
+            <div class="bk-card-name">${esc(p.compound)}</div>
+            <div class="bk-card-sub">${esc(p.district)} · ${esc(p.sector)} · 点击查逐套明细 ›</div>
+            <div class="bk-price-row tnum">
+              <div>
+                <span class="bk-price-main">${p.stats.total_med}<span class="bk-price-unit-sm">万</span></span>
+                <span class="bk-price-sub" style="margin-left:6px;">${p.stats.unit_med}万/㎡</span>
+              </div>
+              <span class="bk-price-sub">${p.stats.total_min}–${p.stats.total_max}万</span>
+            </div>
+          </div>
+        </article>
+      `).join("");
+    }
+
+    feedEl.innerHTML = html;
+
+    // On desktop split view, ensure a valid compound is selected on the right
+    if (window.innerWidth >= 960 && list.length && !list.some((c) => c.id === STATE.selectedCompId)) {
       STATE.selectedCompId = list[0].id;
       STATE.selectedLayoutId = "all";
-      STATE.showAllCompDeals = false;
+      ensureCompoundDeals(STATE.selectedCompId);
+      renderCompoundDetail();
     }
-    renderExplore();
+    checkOverflow();
+  }
+
+  window.loadMoreFeed = function () {
+    STATE.feedLimit += 40;
+    renderFeedList();
   };
 
-  window.selectCompound = function (cid, closeDrawer) {
+  /* =========================================================
+     NAVIGATION: FEED <-> DETAIL (with Android Hardware Back)
+     ========================================================= */
+  window.openCompound = function (cid, pushHist = true) {
+    if (window.innerWidth < 960 && STATE.view === "list") {
+      STATE.feedScrollY = window.scrollY;
+    }
     STATE.selectedCompId = cid;
     STATE.selectedLayoutId = "all";
     STATE.showAllCompDeals = false;
-    if (closeDrawer) closePickerSheet();
-    renderExplore();
+    STATE.activeAnchor = "trend";
+    STATE.view = "detail";
+    document.body.setAttribute("data-view", "detail");
+    if (pushHist && window.innerWidth < 960) {
+      try { history.pushState({ view: "detail", comp: cid }, "", "#comp=" + encodeURIComponent(cid)); } catch (_) {}
+    }
+    renderFeedList();
+    renderCompoundDetail();
     ensureCompoundDeals(cid);
+    if (window.innerWidth < 960) window.scrollTo({ top: 0 });
   };
 
-  window.selectLayout = function (lid) {
-    STATE.selectedLayoutId = STATE.selectedLayoutId === lid ? "all" : lid;
-    renderCompoundDetail();
+  window.backToFeed = function (fromPop = false) {
+    STATE.view = "list";
+    document.body.setAttribute("data-view", "list");
+    if (!fromPop && window.location.hash.startsWith("#comp=")) {
+      try { history.back(); return; } catch (_) {}
+    }
+    requestAnimationFrame(() => window.scrollTo({ top: STATE.feedScrollY || 0 }));
+    checkOverflow();
   };
 
-  window.resetLayout = function () {
-    STATE.selectedLayoutId = "all";
-    renderCompoundDetail();
+  window.goHomeFeed = function () {
+    switchTab("explore");
+    if (STATE.view === "detail" && window.innerWidth < 960) {
+      backToFeed(false);
+    }
   };
 
-  window.setCompSubTab = function (st) {
-    STATE.compSubTab = st;
-    renderCompoundDetail();
-  };
+  window.addEventListener("popstate", () => {
+    if (window.innerWidth < 960 && STATE.tab === "explore" && STATE.view === "detail") {
+      STATE.view = "list";
+      document.body.setAttribute("data-view", "list");
+      requestAnimationFrame(() => window.scrollTo({ top: STATE.feedScrollY || 0 }));
+      checkOverflow();
+    }
+  });
 
-  window.setChartMetric = function (m) {
-    STATE.chartMetric = m;
-    renderCompoundDetail();
-  };
-
-  window.stepCompound = function (delta) {
-    const list = getFilteredCompounds();
-    if (!list.length) return;
-    const idx = list.findIndex((c) => c.id === STATE.selectedCompId);
-    const next = (idx + delta + list.length) % list.length;
-    selectCompound(list[next].id, false);
-  };
-
-  window.toggleFavCurrent = function () {
-    const cid = STATE.selectedCompId;
-    if (!cid) return;
-    const idx = STATE.favorites.indexOf(cid);
-    if (idx >= 0) STATE.favorites.splice(idx, 1);
-    else STATE.favorites.push(cid);
-    saveFavs();
-    renderDistrictPills();
-    renderExplore();
-  };
-
-  window.openPickerSheet = function () {
-    document.getElementById("picker-backdrop").classList.add("open");
-  };
-
-  window.closePickerSheet = function () {
-    document.getElementById("picker-backdrop").classList.remove("open");
-  };
-
+  /* =========================================================
+     DATA FETCHING (LAZY SHARDS)
+     ========================================================= */
   async function ensureCompoundDeals(cid) {
     if (!cid || STATE.dealsCache[cid] || STATE.dealsLoadingId === cid) return;
     STATE.dealsLoadingId = cid;
@@ -318,47 +697,54 @@
     }
   }
 
-  function renderExplore() {
-    const list = getFilteredCompounds();
-    const sheetSub = document.getElementById("picker-sub-count");
-    if (sheetSub) {
-      sheetSub.textContent = `5区全库 ${STATE.core.meta.total_deals} 套实盘 · 匹配 ${list.length}/${STATE.core.meta.core_compounds_count} 主力盘`;
-    }
-
-    const dirEl = document.getElementById("comp-dir");
-    if (!list.length) {
-      dirEl.innerHTML = `<div class="muted-text text-xs" style="padding:12px;">当前筛选无匹配小区，请切换大区或放宽预算条件。</div>`;
-      document.getElementById("comp-detail").innerHTML = `<div class="card text-sm muted-text">暂无匹配小区，请调整大区/板块/总价筛选。</div>`;
-      checkOverflow();
-      return;
-    }
-
-    dirEl.innerHTML = list.map((c) => {
-      const st = c.stats || {};
-      const active = c.id === STATE.selectedCompId ? "active" : "";
-      const isFav = STATE.favorites.includes(c.id);
-      return `
-        <div class="dir-item ${active}" onclick="selectCompound('${esc(c.id)}', true)">
-          <div class="row-top">
-            <span class="fw-600 text-sm">${isFav ? "★ " : ""}${esc(c.name)}</span>
-            <span class="text-xs unit-accent tnum">${st.unit_med ?? "—"}w/㎡</span>
-          </div>
-          <div class="row-top text-xs muted-text">
-            <span>${esc(c.district)}·${esc(c.sector)} · ${c.layouts.length}档</span>
-            <span class="tnum">${st.count || 0}套 · ${st.total_min ?? "—"}–${st.total_max ?? "—"}万</span>
-          </div>
-        </div>
-      `;
-    }).join("");
-
-    const curComp = STATE.core.compounds.find((c) => c.id === STATE.selectedCompId) || list[0];
-    if (curComp) {
-      STATE.selectedCompId = curComp.id;
-      ensureCompoundDeals(curComp.id);
-    }
-
+  /* =========================================================
+     BEIKE-STYLE COMPOUND DETAIL PAGE & SIP SVG TREND CHART
+     ========================================================= */
+  window.selectLayout = function (lid, scrollToChart = false) {
+    STATE.selectedLayoutId = STATE.selectedLayoutId === lid ? "all" : lid;
     renderCompoundDetail();
-  }
+    if (scrollToChart) {
+      const el = document.getElementById("sec-trend");
+      if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  };
+
+  window.resetLayout = function () {
+    STATE.selectedLayoutId = "all";
+    renderCompoundDetail();
+  };
+
+  window.setChartMetric = function (m) {
+    STATE.chartMetric = m;
+    renderCompoundDetail();
+  };
+
+  window.toggleFavCurrent = function () {
+    const cid = STATE.selectedCompId;
+    if (!cid) return;
+    const idx = STATE.favorites.indexOf(cid);
+    if (idx >= 0) STATE.favorites.splice(idx, 1);
+    else STATE.favorites.push(cid);
+    saveFavs();
+    renderQuickTags();
+    renderFeedList();
+    renderCompoundDetail();
+  };
+
+  window.scrollToDetailSec = function (secKey) {
+    STATE.activeAnchor = secKey;
+    document.querySelectorAll(".bk-anchor-btn").forEach((b) => b.classList.toggle("active", b.dataset.sec === secKey));
+    const target = document.getElementById("sec-" + secKey);
+    if (target) {
+      const y = target.getBoundingClientRect().top + window.scrollY - 102;
+      window.scrollTo({ top: Math.max(0, y), behavior: "smooth" });
+    }
+  };
+
+  window.STATE_toggleAllCompDeals = function () {
+    STATE.showAllCompDeals = !STATE.showAllCompDeals;
+    renderCompoundDetail();
+  };
 
   window.showChartPoint = function (text) {
     const el = document.getElementById("chart-readout");
@@ -394,12 +780,7 @@
       });
 
       if (!pts.length && STATE.dealsLoadingId === comp.id && metric === "unit" && l.stats?.monthly?.length) {
-        pts = l.stats.monthly.map((m) => ({
-          ym: m.ym,
-          ms: parseDateMs(m.ym + "-15"),
-          val: m.med,
-          n: m.n,
-        }));
+        pts = l.stats.monthly.map((m) => ({ ym: m.ym, ms: parseDateMs(m.ym + "-15"), val: m.med, n: m.n }));
         pts.forEach((pt) => allPoints.push({ d: { date: pt.ym + "-15", area: "—", total: "—", unit: pt.val, floor: "月均", source: "" }, color, layoutName: l.name, val: pt.val }));
       }
 
@@ -408,14 +789,14 @@
 
     if (!allPoints.length) {
       if (STATE.dealsLoadingId === comp.id) {
-        return `<div class="chart-readout"><span>正在加载实盘走势数据...</span></div>`;
+        return `<div class="chart-readout"><span>正在加载该小区逐套实盘走势...</span></div>`;
       }
-      return `<div class="chart-readout"><span>该户型暂无带日期的实盘样本，可切换下方「图库」或「口碑避坑」查看详情。</span></div>`;
+      return `<div class="chart-readout"><span>该户型暂无带日期的实盘样本，请切换其他户型查看。</span></div>`;
     }
 
     const isMobile = window.innerWidth < 640;
     const W = isMobile ? 380 : 760;
-    const H = isMobile ? 212 : 276;
+    const H = isMobile ? 212 : 272;
     const padL = isMobile ? 42 : 52;
     const padR = isMobile ? 10 : 18;
     const padT = isMobile ? 25 : 26;
@@ -487,7 +868,7 @@
     const linesSvg = seriesList.map((s) => {
       if (s.pts.length < 2) return "";
       const dPath = s.pts.map((pt, idx) => `${idx === 0 ? "M" : "L"}${mapX(pt.ms).toFixed(1)},${mapY(pt.val).toFixed(1)}`).join(" ");
-      return `<path d="${dPath}" fill="none" stroke="${s.color}" stroke-width="${isSingle ? 2.5 : 2}" stroke-linejoin="round" stroke-linecap="round"/>`;
+      return `<path d="${dPath}" fill="none" stroke="${s.color}" stroke-width="${isSingle ? 2.6 : 2.1}" stroke-linejoin="round" stroke-linecap="round"/>`;
     }).join("");
 
     const medianDotsSvg = seriesList.map((s) =>
@@ -495,7 +876,7 @@
         const cx = mapX(pt.ms).toFixed(1), cy = mapY(pt.val).toFixed(1);
         const tip = `${shortLayoutLabel(s.layout)} · ${pt.ym}中位 ${pt.val}${metric === "unit" ? "w/㎡" : "万"} (${pt.n}套)`;
         const safeTip = esc(tip).replace(/'/g, "&#39;");
-        return `<circle cx="${cx}" cy="${cy}" r="${isSingle ? 4.4 : 3.5}" fill="${s.color}" stroke="var(--card)" stroke-width="1.4"
+        return `<circle cx="${cx}" cy="${cy}" r="${isSingle ? 4.5 : 3.6}" fill="${s.color}" stroke="var(--card)" stroke-width="1.5"
           onclick="showChartPoint('${safeTip}')" onmousemove="showChartPoint('${safeTip}')" style="cursor:pointer;"/>`;
       }).join("")
     ).join("");
@@ -505,23 +886,21 @@
       const cy = mapY(p.val).toFixed(1);
       const tip = `${p.d.date} · ${p.d.area}㎡ · ${p.d.total}万 (${p.d.unit}w/㎡)${p.d.floor ? " · " + p.d.floor : ""}`;
       const safeTip = esc(tip).replace(/'/g, "&#39;");
-      const r = isSingle ? 4.4 : 3.2;
-      const op = isSingle ? "0.84" : "0.42";
+      const r = isSingle ? 4.5 : 3.2;
+      const op = isSingle ? "0.86" : "0.44";
       return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${p.color}" style="opacity:${op};cursor:pointer;"
         onclick="showChartPoint('${safeTip}')" onmousemove="showChartPoint('${safeTip}')"/>`;
     }).join("");
 
     const latestPoint = allPoints.slice().sort((a, b) => String(b.d.date).localeCompare(String(a.d.date)))[0];
     const defaultReadout = latestPoint && latestPoint.d.total !== "—"
-      ? `最新成交 ${latestPoint.d.date} · ${latestPoint.d.area}㎡ · ${latestPoint.d.total}万 (${latestPoint.d.unit}w/㎡) · 点击圆点可切换`
-      : "点击图中任意圆点查看该笔真实成交详情";
-
-    const yUnitLabel = metric === "unit" ? "万/㎡" : "总价(万)";
+      ? `最新成交 ${latestPoint.d.date} · ${latestPoint.d.area}㎡ · ${latestPoint.d.total}万 (${latestPoint.d.unit}w/㎡) · 点圆点切换`
+      : "点击图中任意圆点查看该笔真实成交";
 
     return `
       <div class="chart-wrap">
-        <svg viewBox="0 0 ${W} ${H}" class="chart-svg" role="img" aria-label="${esc(comp.name)}成交走势图">
-          <text x="4" y="12" font-size="11" fill="var(--muted)">${yUnitLabel}</text>
+        <svg viewBox="0 0 ${W} ${H}" class="chart-svg" role="img" aria-label="${esc(comp.name)}分户型成交走势图">
+          <text x="4" y="12" font-size="11" fill="var(--muted)">${metric === "unit" ? "万/㎡" : "总价(万)"}</text>
           ${yGrid}
           ${xTicks}
           <line x1="${padL}" y1="${H - padB}" x2="${W - padR}" y2="${H - padB}" stroke="var(--border)" stroke-width="1"/>
@@ -536,163 +915,10 @@
     `;
   }
 
-  function renderSubTabContent(comp, compDeals, imgs) {
-    const sub = STATE.compSubTab;
-    const selLid = STATE.selectedLayoutId;
-    const selLayout = selLid === "all" ? null : comp.layouts.find((l) => l.id === selLid);
-    const shownDeals = selLayout ? compDeals.filter((d) => d.layout_id === selLayout.id) : compDeals;
-    const layoutNameMap = {};
-    comp.layouts.forEach((l) => { layoutNameMap[l.id] = shortLayoutLabel(l); });
-
-    if (sub === "layouts") {
-      return `
-        <div class="list-stack">
-          ${comp.layouts.map((l, i) => {
-            const lst = l.stats || {};
-            const col = CHART_COLORS[i % CHART_COLORS.length];
-            const isActive = l.id === selLid;
-            return `
-              <div class="hairline-row layout-row ${isActive ? "active" : ""}" onclick="selectLayout('${esc(l.id)}')">
-                <div class="row-top">
-                  <div class="row-left">
-                    <span class="dot-swatch" style="background:${col};"></span>
-                    <span class="row-title">${esc(l.name)}</span>
-                  </div>
-                  <span class="row-price unit-accent tnum">${lst.count ? lst.total_med + "万" : "—"} <span class="muted-text text-xs">(${lst.count ? lst.unit_med + "w/㎡" : "—"})</span></span>
-                </div>
-                <div class="row-top text-xs muted-text tnum">
-                  <span>${esc(l.rooms)} · ${esc(l.area_range)}</span>
-                  <span>${lst.count || 0}套 · ${lst.count ? `${lst.total_min}–${lst.total_max}万` : "暂无"}</span>
-                </div>
-                <div class="inline-note"><span class="dot-swatch dot-pro"></span><span>${fmt(l.pros)}</span></div>
-                <div class="inline-note"><span class="dot-swatch dot-con"></span><span>${fmt(l.cons)}</span></div>
-                ${isActive && l.img ? `
-                  <div class="layout-floorplan-preview" onclick="event.stopPropagation();openLightboxByFile('${esc(l.img)}')">
-                    <img src="${resolveAsset(l.img)}" alt="${esc(l.name)}" loading="lazy" />
-                    <div class="text-xs">
-                      <div class="fw-600">查看该户型原图</div>
-                      <div class="muted-text">点击放大并可左右浏览同盘实拍</div>
-                    </div>
-                  </div>
-                ` : ""}
-              </div>
-            `;
-          }).join("")}
-        </div>
-      `;
-    }
-
-    if (sub === "review") {
-      const rd = comp.review_detail;
-      return `
-        <div style="display:flex;flex-direction:column;gap:10px;">
-          <p class="text-sm" style="margin:0;">${fmt(comp.summary)}</p>
-          ${rd ? `
-            <div class="review-grid-4">
-              <div class="review-block text-xs"><div class="fw-600" style="color:var(--primary);margin-bottom:3px;">小区环境与物业</div>${fmt(rd.environment)}</div>
-              <div class="review-block text-xs"><div class="fw-600" style="color:var(--primary);margin-bottom:3px;">商业交通配套</div>${fmt(rd.amenities)}</div>
-              <div class="review-block text-xs"><div class="fw-600" style="color:var(--primary);margin-bottom:3px;">对应学区</div>${fmt(rd.school)}</div>
-              <div class="review-block text-xs"><div class="fw-600" style="color:var(--primary);margin-bottom:3px;">隔音与业主真实评价</div>${fmt(rd.sound_owner)}</div>
-            </div>
-            ${rd.pitfalls ? `<div class="review-block review-cons text-xs"><div class="fw-600" style="color:var(--warning);margin-bottom:3px;">实操避坑提醒</div>${fmt(rd.pitfalls)}</div>` : ""}
-          ` : ""}
-          <div class="two-col-desktop" style="display:grid;gap:10px;">
-            <div class="review-block review-pros">
-              <div class="fw-600 text-sm" style="color:var(--success);">小区核心优势</div>
-              <ul class="clean-list">${(comp.pros || []).map((p) => `<li>${fmt(p)}</li>`).join("")}</ul>
-            </div>
-            <div class="review-block review-cons">
-              <div class="fw-600 text-sm" style="color:var(--warning);">短板与避坑提醒</div>
-              <ul class="clean-list">${(comp.cons || []).map((cn) => `<li>${fmt(cn)}</li>`).join("")}</ul>
-            </div>
-          </div>
-          <div class="kv-grid">
-            <div><span class="muted-text">行政区/板块：</span><strong>${esc(comp.district)} · ${esc(comp.sector)}</strong></div>
-            <div><span class="muted-text">对口学区：</span><strong>${esc(comp.school)}</strong></div>
-            <div><span class="muted-text">榜单/年代：</span><span>${esc(comp.built)}</span></div>
-            <div><span class="muted-text">定位标签：</span><span>${esc(comp.tag)}</span></div>
-          </div>
-        </div>
-      `;
-    }
-
-    if (sub === "deals") {
-      if (!compDeals.length) {
-        return `<div class="muted-text text-xs" style="padding:8px 0;">${STATE.dealsLoadingId === comp.id ? "正在加载该小区逐套实盘明细..." : "暂无明细数据"}</div>`;
-      }
-      const visibleDeals = STATE.showAllCompDeals ? shownDeals : shownDeals.slice(0, 30);
-      return `
-        <div class="mobile-cards-block">
-          <div class="list-stack">
-            ${visibleDeals.map((d) => `
-              <div class="hairline-row tnum">
-                <div class="row-top">
-                  <div class="row-left">
-                    <span class="fw-600 text-sm">${esc(d.date)}</span>
-                    <button class="link-btn" type="button" onclick="selectLayout('${esc(d.layout_id)}')">${esc(layoutNameMap[d.layout_id] || d.layout_text)}</button>
-                  </div>
-                  <div class="row-price">${d.total}万 · <span class="unit-accent">${d.unit}w/㎡</span></div>
-                </div>
-                <div class="row-top text-xs muted-text">
-                  <span>${d.area}㎡ · ${esc(d.layout_text)}${d.sub ? " · " + esc(d.sub) : ""}</span>
-                  <span>${esc(d.floor || "—")} · ${esc(d.source)}</span>
-                </div>
-              </div>
-            `).join("")}
-          </div>
-        </div>
-
-        <div class="desktop-table-block table-scroll" style="max-height:420px;">
-          <table class="data-table tnum">
-            <thead><tr><th>日期</th><th>分期</th><th>户型档</th><th>户型</th><th>面积</th><th>总价</th><th>单价</th><th>楼层/备注</th><th>来源</th></tr></thead>
-            <tbody>
-              ${visibleDeals.map((d) => `
-                <tr>
-                  <td>${esc(d.date)}</td><td>${esc(d.sub || "—")}</td>
-                  <td><button class="link-btn" type="button" onclick="selectLayout('${esc(d.layout_id)}')">${esc(layoutNameMap[d.layout_id] || "")}</button></td>
-                  <td>${esc(d.layout_text)}</td><td>${d.area}㎡</td>
-                  <td class="fw-600">${d.total}万</td><td class="unit-accent">${d.unit}w/㎡</td>
-                  <td>${esc(d.floor || "—")}</td><td class="muted-text">${esc(d.source)}</td>
-                </tr>
-              `).join("")}
-            </tbody>
-          </table>
-        </div>
-
-        ${shownDeals.length > 30 ? `
-          <div style="margin-top:10px;text-align:center;">
-            <button class="pill-btn" type="button" onclick="STATE_toggleAllCompDeals()">
-              ${STATE.showAllCompDeals ? "仅看最近 30 条" : `展开全部 ${shownDeals.length} 条成交`}
-            </button>
-          </div>
-        ` : ""}
-      `;
-    }
-
-    // gallery
-    if (!imgs.length) {
-      return `<div class="muted-text text-xs" style="padding:8px 0;">该小区暂无附属实盘图片。</div>`;
-    }
-    return `
-      <div class="gallery-grid">
-        ${imgs.map((im, idx) => `
-          <div class="thumb-card" onclick="openLightbox(${idx})">
-            <img src="${resolveAsset(im.file)}" alt="${esc(im.caption)}" loading="lazy" />
-            <div class="thumb-cap">${esc(im.caption)}</div>
-          </div>
-        `).join("")}
-      </div>
-    `;
-  }
-
-  window.STATE_toggleAllCompDeals = function () {
-    STATE.showAllCompDeals = !STATE.showAllCompDeals;
-    renderCompoundDetail();
-  };
-
   function renderCompoundDetail() {
-    const comp = STATE.core.compounds.find((c) => c.id === STATE.selectedCompId);
+    const comp = STATE.core.compounds.find((c) => c.id === STATE.selectedCompId) || STATE.core.compounds[0];
     if (!comp) return;
+    STATE.selectedCompId = comp.id;
 
     const compDeals = STATE.dealsCache[comp.id] || [];
     const selLid = STATE.selectedLayoutId;
@@ -700,9 +926,10 @@
     const activeSt = selLayout ? (selLayout.stats || {}) : (comp.stats || {});
     const isFav = STATE.favorites.includes(comp.id);
 
-    const shownDealsCount = selLayout
-      ? compDeals.filter((d) => d.layout_id === selLayout.id).length
-      : (comp.stats?.count || compDeals.length);
+    const shownDeals = selLayout ? compDeals.filter((d) => d.layout_id === selLayout.id) : compDeals;
+    const visibleDeals = STATE.showAllCompDeals ? shownDeals : shownDeals.slice(0, 8);
+    const layoutNameMap = {};
+    comp.layouts.forEach((l) => { layoutNameMap[l.id] = shortLayoutLabel(l); });
 
     const imgs = [];
     const seenImg = new Set();
@@ -732,71 +959,196 @@
       }).join("")}
     `;
 
+    const rd = comp.review_detail;
+
     document.getElementById("comp-detail").innerHTML = `
-      <!-- Merged Compound Hero Card (Top-of-screen Conclusion) -->
+      <!-- Mobile Beike Top Back Bar -->
+      <div class="bk-detail-topbar">
+        <button class="bk-back-btn" type="button" onclick="backToFeed()">‹ 返回列表</button>
+        <div class="bk-detail-nav-title">${esc(comp.name)}</div>
+        <button class="icon-btn" type="button" onclick="toggleFavCurrent()" aria-label="收藏小区">${isFav ? "★" : "☆"}</button>
+      </div>
+
+      <!-- Optional Photo / Floorplan Cover Strip (Beike Album) -->
+      ${imgs.length ? `
+        <div class="bk-photo-strip">
+          ${imgs.map((im, idx) => `
+            <div class="bk-photo-card" onclick="openLightbox(${idx})">
+              <img src="${resolveAsset(im.file)}" alt="${esc(im.caption)}" loading="lazy" />
+              <div class="bk-photo-cap">${esc(im.caption)} (${idx + 1}/${imgs.length})</div>
+            </div>
+          `).join("")}
+        </div>
+      ` : ""}
+
+      <!-- Beike Hero Price & Spec Card -->
       <section class="card">
-        <div class="hero-top-row">
-          <div class="hero-title-wrap">
-            <span class="badge-dist">${esc(comp.district)}</span>
-            <h2 class="comp-h2">${esc(comp.name)}</h2>
-            <button class="pill-btn pill-ghost mobile-only" type="button" onclick="openPickerSheet()">切换 ▾</button>
-            <span class="pill-btn desktop-only" style="cursor:default;">${esc(comp.sector)}</span>
+        <div class="row-top">
+          <div style="min-width:0;flex:1;">
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px;">
+              <span class="bk-tag bk-tag-blue">${esc(comp.district)} · ${esc(comp.sector)}</span>
+              ${comp.dual_bath_ok ? `<span class="bk-tag bk-tag-green">✓ 双卫含主卧独卫</span>` : ""}
+            </div>
+            <h2 class="bk-hero-title">${esc(comp.name)}</h2>
           </div>
-          <div class="hero-actions">
-            <button class="icon-btn" type="button" onclick="toggleFavCurrent()" aria-label="收藏小区">${isFav ? "★" : "☆"}</button>
-            <button class="icon-btn" type="button" onclick="stepCompound(-1)" aria-label="上一个">‹</button>
-            <button class="icon-btn" type="button" onclick="stepCompound(1)" aria-label="下一个">›</button>
+          <button class="icon-btn desktop-only" type="button" onclick="toggleFavCurrent()" aria-label="收藏小区">${isFav ? "★" : "☆"}</button>
+        </div>
+
+        <div class="text-xs muted-text" style="margin-top:5px;">${esc(comp.school)} · ${esc(comp.built)}</div>
+
+        <div class="bk-hero-metrics tnum">
+          <div>
+            <div class="bk-m-val bk-m-val-price">${activeSt.count ? activeSt.total_med : "—"}<span class="bk-m-unit">万</span></div>
+            <div class="bk-m-lbl">中位总价 · ${activeSt.count ? `${activeSt.total_min}–${activeSt.total_max}w` : "—"}</div>
+          </div>
+          <div>
+            <div class="bk-m-val">${activeSt.count ? activeSt.unit_med : "—"}<span class="bk-m-unit">万/㎡</span></div>
+            <div class="bk-m-lbl">中位单价 · ${activeSt.count ? `${activeSt.unit_min}–${activeSt.unit_max}w` : "—"}</div>
+          </div>
+          <div>
+            <div class="bk-m-val bk-m-val-blue">${activeSt.count || 0}<span class="bk-m-unit">套</span></div>
+            <div class="bk-m-lbl">${selLayout ? "当前户型实盘" : "近三年真实成交"}</div>
           </div>
         </div>
 
-        <div class="hero-subline">${esc(comp.district)} · ${esc(comp.sector)} · ${esc(comp.school)} · ${esc(comp.built)}</div>
-
-        <div class="hero-metrics-row tnum">
-          <div class="metric-col">
-            <div>
-              <span class="metric-num-primary">${activeSt.count ? `${activeSt.total_med}` : "—"}</span><span class="metric-unit unit-accent">万(中位)</span>
-            </div>
-            <div class="metric-cap">总价范围 ${activeSt.count ? `${activeSt.total_min}–${activeSt.total_max}万` : "—"} · ${activeSt.count || 0}套</div>
-          </div>
-          <div class="metric-col">
-            <div>
-              <span class="metric-num-secondary">${activeSt.count ? activeSt.unit_med : "—"}</span><span class="metric-unit muted-text">万/㎡</span>
-            </div>
-            <div class="metric-cap">单价区间 ${activeSt.count ? `${activeSt.unit_min}–${activeSt.unit_max}w` : "—"}</div>
-          </div>
-        </div>
-
-        ${(selLayout || comp.dual_bath_ok) ? `
-          <div class="filter-tag-row">
-            ${comp.dual_bath_ok ? `<span class="badge-bath">✓ 含两卫/主卧独卫配置</span>` : ""}
-            ${selLayout ? `<span class="text-xs fw-600" style="color:var(--primary);">已单看：${esc(selLayout.name)}</span>
-            <button class="pill-btn" type="button" onclick="resetLayout()">重置看全盘 ×</button>` : ""}
+        ${selLayout ? `
+          <div style="margin-top:10px;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-radius:8px;background:var(--primary-soft);">
+            <span class="text-xs fw-600" style="color:var(--primary);">已锁定单看：${esc(selLayout.name)}</span>
+            <button class="bk-btn-sm" type="button" onclick="resetLayout()">看全部户型 ×</button>
           </div>
         ` : ""}
       </section>
 
-      <!-- Integrated Price Trend Card (First Screen Visible) -->
-      <section class="card" style="display:flex;flex-direction:column;gap:8px;">
+      <!-- Quick Jump Anchors (No Hidden Tabs!) -->
+      <div class="bk-sec-anchors">
+        <button class="bk-anchor-btn ${STATE.activeAnchor === "trend" ? "active" : ""}" data-sec="trend" type="button" onclick="scrollToDetailSec('trend')">行情走势</button>
+        <button class="bk-anchor-btn ${STATE.activeAnchor === "layouts" ? "active" : ""}" data-sec="layouts" type="button" onclick="scrollToDetailSec('layouts')">户型(${comp.layouts.length})</button>
+        <button class="bk-anchor-btn ${STATE.activeAnchor === "deals" ? "active" : ""}" data-sec="deals" type="button" onclick="scrollToDetailSec('deals')">成交(${shownDeals.length || comp.stats?.count || 0})</button>
+        <button class="bk-anchor-btn ${STATE.activeAnchor === "review" ? "active" : ""}" data-sec="review" type="button" onclick="scrollToDetailSec('review')">口碑避坑</button>
+      </div>
+
+      <!-- SECTION 1: Price Trend Chart -->
+      <section class="card" id="sec-trend" style="display:flex;flex-direction:column;gap:8px;">
         <div class="card-head-row">
-          <h3 class="section-title">实盘分户型走势图</h3>
-          <div class="seg-control seg-compact">
-            <button class="seg-btn ${STATE.chartMetric === "total" ? "active" : ""}" type="button" onclick="setChartMetric('total')">总价</button>
-            <button class="seg-btn ${STATE.chartMetric === "unit" ? "active" : ""}" type="button" onclick="setChartMetric('unit')">单价</button>
+          <h3 class="section-title">分户型实盘走势</h3>
+          <div class="seg-control">
+            <button class="seg-btn ${STATE.chartMetric === "total" ? "active" : ""}" type="button" onclick="setChartMetric('total')">总价(万)</button>
+            <button class="seg-btn ${STATE.chartMetric === "unit" ? "active" : ""}" type="button" onclick="setChartMetric('unit')">单价(万/㎡)</button>
           </div>
         </div>
         <div class="chip-scroll">${chipBarHtml}</div>
         ${buildTrendChartSVG(comp, compDeals)}
       </section>
 
-      <!-- Progressive 4-Tab Detail Card -->
-      <section class="card" style="display:flex;flex-direction:column;gap:12px;">
-        <div class="seg-control" id="comp-subtabs">
-          <button class="seg-btn ${STATE.compSubTab === "layouts" ? "active" : ""}" type="button" onclick="setCompSubTab('layouts')">户型对比 (${comp.layouts.length})</button>
-          <button class="seg-btn ${STATE.compSubTab === "review" ? "active" : ""}" type="button" onclick="setCompSubTab('review')">口碑避坑</button>
-          <button class="seg-btn ${STATE.compSubTab === "deals" ? "active" : ""}" type="button" onclick="setCompSubTab('deals')">明细 (${shownDealsCount})</button>
-          <button class="seg-btn ${STATE.compSubTab === "gallery" ? "active" : ""}" type="button" onclick="setCompSubTab('gallery')">图库 (${imgs.length})</button>
+      <!-- SECTION 2: Floorplan Cards (Beike Style) -->
+      <section class="card" id="sec-layouts" style="display:flex;flex-direction:column;gap:10px;">
+        <div class="card-head-row">
+          <h3 class="section-title">主力户型与成交对比</h3>
+          <span class="text-xs muted-text">点击户型可联动上方走势图</span>
         </div>
-        <div>${renderSubTabContent(comp, compDeals, imgs)}</div>
+        <div style="display:flex;flex-direction:column;gap:8px;">
+          ${comp.layouts.map((l, i) => {
+            const lst = l.stats || {};
+            const col = CHART_COLORS[i % CHART_COLORS.length];
+            const isActive = l.id === selLid;
+            return `
+              <div class="bk-layout-card ${isActive ? "active" : ""}" onclick="selectLayout('${esc(l.id)}', true)">
+                <div class="bk-ly-thumb" ${l.img ? `onclick="event.stopPropagation();openLightboxByFile('${esc(l.img)}')"` : ""}>
+                  ${l.img
+                    ? `<img src="${resolveAsset(l.img)}" alt="${esc(l.name)}" loading="lazy" />`
+                    : `<span class="dot-swatch" style="background:${col};width:10px;height:10px;margin-bottom:4px;"></span>
+                       <span class="text-xs fw-700 tnum">${esc(shortLayoutLabel(l))}</span>
+                       <span style="font-size:10px;color:var(--muted);">${lst.count || 0}套</span>`
+                  }
+                </div>
+                <div style="flex:1;min-width:0;display:flex;flex-direction:column;gap:3px;">
+                  <div class="row-top">
+                    <div class="row-left">
+                      <span class="dot-swatch" style="background:${col};"></span>
+                      <span class="fw-700 text-sm">${esc(l.name)}</span>
+                    </div>
+                    <span class="fw-700 tnum" style="color:var(--price);font-size:15px;white-space:nowrap;">${lst.count ? lst.total_med + "万" : "—"}</span>
+                  </div>
+                  <div class="row-top text-xs muted-text tnum">
+                    <span>${esc(l.rooms)} · ${esc(l.area_range)}</span>
+                    <span>${lst.count || 0}套 · ${lst.count ? `${lst.unit_med}w/㎡ (${lst.total_min}–${lst.total_max}w)` : "暂无"}</span>
+                  </div>
+                  <div class="inline-note"><span class="dot-swatch dot-pro"></span><span>${fmt(l.pros)}</span></div>
+                  <div class="inline-note"><span class="dot-swatch dot-con"></span><span>${fmt(l.cons)}</span></div>
+                </div>
+              </div>
+            `;
+          }).join("")}
+        </div>
+      </section>
+
+      <!-- SECTION 3: Historical Closed Deals (Beike Style) -->
+      <section class="card" id="sec-deals" style="display:flex;flex-direction:column;gap:8px;">
+        <div class="card-head-row">
+          <h3 class="section-title tnum">真实历史成交（${shownDeals.length}套）</h3>
+          ${selLayout ? `<button class="link-btn" type="button" onclick="resetLayout()">看全盘成交</button>` : `<span class="text-xs muted-text">按最新成交排序</span>`}
+        </div>
+        ${!compDeals.length ? `<div class="muted-text text-xs" style="padding:8px 0;">${STATE.dealsLoadingId === comp.id ? "正在加载逐套实盘记录..." : "暂无逐套明细"}</div>` : `
+          <div class="list-stack">
+            ${visibleDeals.map((d) => `
+              <div class="hairline-row tnum">
+                <div class="row-top">
+                  <div class="row-left">
+                    <span class="fw-700 text-sm">${d.area}㎡</span>
+                    <span class="bk-tag">${esc(d.layout_text || layoutNameMap[d.layout_id] || "标准户型")}</span>
+                    ${d.sub ? `<span class="text-xs muted-text">${esc(d.sub)}</span>` : ""}
+                  </div>
+                  <div style="text-align:right;white-space:nowrap;">
+                    <span class="fw-700" style="color:var(--price);font-size:15px;">${d.total}万</span>
+                    <span class="text-xs muted-text" style="margin-left:4px;">${d.unit}w/㎡</span>
+                  </div>
+                </div>
+                <div class="row-top text-xs muted-text">
+                  <span>成交日期 ${esc(d.date)}${d.floor ? " · " + esc(d.floor) : ""}</span>
+                  <span>${esc(d.source)}</span>
+                </div>
+              </div>
+            `).join("")}
+          </div>
+          ${shownDeals.length > 8 ? `
+            <div style="text-align:center;padding-top:4px;">
+              <button class="bk-btn-sm" type="button" onclick="STATE_toggleAllCompDeals()" style="width:100%;">
+                ${STATE.showAllCompDeals ? "收起至最近 8 条" : `查看全部 ${shownDeals.length} 套历史成交记录 ›`}
+              </button>
+            </div>
+          ` : ""}
+        `}
+      </section>
+
+      <!-- SECTION 4: Community Evaluation & Owner Reviews -->
+      <section class="card" id="sec-review" style="display:flex;flex-direction:column;gap:10px;">
+        <h3 class="section-title">小区评测与业主口碑</h3>
+        <p class="text-sm" style="margin:0;color:var(--ink-soft);">${fmt(comp.summary)}</p>
+        ${rd ? `
+          <div class="review-grid-4">
+            <div class="review-block text-xs"><div class="fw-700" style="color:var(--primary);margin-bottom:3px;">小区环境与物业</div>${fmt(rd.environment)}</div>
+            <div class="review-block text-xs"><div class="fw-700" style="color:var(--primary);margin-bottom:3px;">商业交通配套</div>${fmt(rd.amenities)}</div>
+            <div class="review-block text-xs"><div class="fw-700" style="color:var(--primary);margin-bottom:3px;">对应学区</div>${fmt(rd.school)}</div>
+            <div class="review-block text-xs"><div class="fw-700" style="color:var(--primary);margin-bottom:3px;">隔音与业主实评</div>${fmt(rd.sound_owner)}</div>
+          </div>
+          ${rd.pitfalls ? `<div class="review-block review-cons text-xs"><div class="fw-700" style="color:var(--amber);margin-bottom:3px;">⚠ 买房实操避坑</div>${fmt(rd.pitfalls)}</div>` : ""}
+        ` : ""}
+        <div class="two-col-desktop" style="display:grid;gap:8px;">
+          <div class="review-block review-pros">
+            <div class="fw-700 text-sm" style="color:var(--green);">小区核心优势</div>
+            <ul class="clean-list">${(comp.pros || []).map((p) => `<li>${fmt(p)}</li>`).join("")}</ul>
+          </div>
+          <div class="review-block review-cons">
+            <div class="fw-700 text-sm" style="color:var(--amber);">短板与留意项</div>
+            <ul class="clean-list">${(comp.cons || []).map((cn) => `<li>${fmt(cn)}</li>`).join("")}</ul>
+          </div>
+        </div>
+        <div class="kv-grid">
+          <div><span class="muted-text">行政区/板块：</span><strong>${esc(comp.district)} · ${esc(comp.sector)}</strong></div>
+          <div><span class="muted-text">对口学区：</span><strong>${esc(comp.school)}</strong></div>
+          <div><span class="muted-text">年代/热度：</span><span>${esc(comp.built)}</span></div>
+          <div><span class="muted-text">标签定位：</span><span>${esc(comp.tag)}</span></div>
+        </div>
       </section>
     `;
 
@@ -804,220 +1156,9 @@
     checkOverflow();
   }
 
-  function renderMatrix() {
-    const m = STATE.core.meta;
-    const md = STATE.matrixDistrict;
-    const dc = m.district_deal_counts || {};
-    const distChips = `
-      <div class="chip-scroll">
-        ${["全部", ...DISTRICTS].map((d) => {
-          const n = d === "全部" ? m.total_deals : (dc[d] || 0);
-          return `<button class="pill-btn ${md === d ? "active" : ""}" type="button" onclick="STATE_setMatrixDist('${esc(d)}')">${esc(d === "全部" ? `全部5区(${n})` : `${d}(${n})`)}</button>`;
-        }).join("")}
-      </div>
-    `;
-
-    const sectors = md === "全部"
-      ? STATE.core.sectors
-      : STATE.core.sectors.filter((s) => s.district === md);
-    const maxU = Math.max(...sectors.map((s) => s.stats.unit_max || 0), 7.5);
-    const sub = STATE.matrixSubTab;
-    const budgetKey = STATE.matrixBudget;
-
-    let bodyHtml = "";
-    if (sub === "sectors") {
-      bodyHtml = `
-        <div class="mobile-cards-block list-stack">
-          ${sectors.map((s, idx) => {
-            const st = s.stats;
-            const leftPct = ((st.unit_min / maxU) * 100).toFixed(1);
-            const wPct = Math.max(3, ((st.unit_max - st.unit_min) / maxU) * 100).toFixed(1);
-            const medPct = ((st.unit_med / maxU) * 100).toFixed(1);
-            const col = CHART_COLORS[idx % CHART_COLORS.length];
-            return `
-              <div class="hairline-row tnum">
-                <div class="row-top">
-                  <span class="fw-700 text-sm"><span class="badge-dist">${esc(s.district)}</span> ${esc(s.sector)}</span>
-                  <span class="unit-accent text-sm">${st.unit_med}w/㎡ · <span class="muted-text fw-600">${st.count}套</span></span>
-                </div>
-                <div class="row-top text-xs muted-text">
-                  <span>单价 ${st.unit_min}–${st.unit_max}w</span>
-                  <span>总价 ${st.total_min}–${st.total_max}万</span>
-                </div>
-                <div class="range-track">
-                  <div class="range-fill" style="left:${leftPct}%;width:${wPct}%;background:${col};"></div>
-                  <div class="range-med" style="left:${medPct}%;background:${col};"></div>
-                </div>
-              </div>
-            `;
-          }).join("")}
-        </div>
-        <div class="desktop-table-block table-scroll">
-          <table class="data-table tnum">
-            <thead><tr><th>大区</th><th>板块</th><th>实盘数</th><th>中位单价</th><th>单价跨度</th><th>总价区间</th><th>单价梯队带</th></tr></thead>
-            <tbody>
-              ${sectors.map((s, idx) => {
-                const st = s.stats;
-                const leftPct = ((st.unit_min / maxU) * 100).toFixed(1);
-                const wPct = Math.max(2, ((st.unit_max - st.unit_min) / maxU) * 100).toFixed(1);
-                const medPct = ((st.unit_med / maxU) * 100).toFixed(1);
-                const col = CHART_COLORS[idx % CHART_COLORS.length];
-                return `
-                  <tr>
-                    <td><span class="badge-dist">${esc(s.district)}</span></td>
-                    <td class="fw-600">${esc(s.sector)}</td><td>${st.count}套</td>
-                    <td class="unit-accent">${st.unit_med}w/㎡</td><td>${st.unit_min}–${st.unit_max}w</td>
-                    <td>${st.total_min}–${st.total_max}万</td>
-                    <td style="min-width:190px;"><div class="range-track"><div class="range-fill" style="left:${leftPct}%;width:${wPct}%;background:${col};"></div><div class="range-med" style="left:${medPct}%;background:${col};"></div></div></td>
-                  </tr>
-                `;
-              }).join("")}
-            </tbody>
-          </table>
-        </div>
-      `;
-    } else if (sub === "budget") {
-      const matches = [];
-      STATE.core.compounds.forEach((c) => {
-        if (md !== "全部" && c.district !== md) return;
-        c.layouts.forEach((l) => {
-          const st = l.stats || {};
-          if (!st.count) return;
-          if (matchBudget(st.total_min, st.total_max, budgetKey)) matches.push({ c, l, st });
-        });
-      });
-      matches.sort((a, b) => (a.st.unit_med || 0) - (b.st.unit_med || 0));
-
-      bodyHtml = `
-        <div class="chip-scroll" style="margin-bottom:8px;">
-          ${[["200-500","200–500万"],["u200","200万内"],["200-350","200–350万"],["350-500","350–500万"],["500-800","500–800万"],["800p","800万+"]].map(([k, lbl]) =>
-            `<button class="pill-btn ${budgetKey === k ? "active" : ""}" type="button" onclick="STATE_setMatrixBudget('${k}')">${lbl}</button>`
-          ).join("")}
-        </div>
-        <div class="text-xs muted-text" style="margin-bottom:6px;">匹配 ${matches.length} 个小区具体户型 · 点击直接看走势图</div>
-        <div class="mobile-cards-block list-stack">
-          ${matches.slice(0, 80).map(({ c, l, st }) => `
-            <div class="hairline-row tnum" style="cursor:pointer;" onclick="jumpToLayout('${esc(c.id)}','${esc(l.id)}')">
-              <div class="row-top">
-                <span class="fw-600 text-sm">${esc(c.name)} <span class="muted-text text-xs">· ${esc(c.district)}/${esc(c.sector)}</span></span>
-                <span class="unit-accent text-sm">${st.total_med}万 <span class="muted-text text-xs">(${st.unit_med}w)</span></span>
-              </div>
-              <div class="row-top text-xs">
-                <span style="color:var(--primary);">${esc(l.name)}（${st.count}套）</span>
-                <span class="muted-text">${st.total_min}–${st.total_max}万</span>
-              </div>
-            </div>
-          `).join("")}
-        </div>
-        <div class="desktop-table-block table-scroll" style="max-height:520px;">
-          <table class="data-table tnum">
-            <thead><tr><th>大区</th><th>板块</th><th>小区</th><th>学区</th><th>匹配户型</th><th>样本</th><th>单价中位</th><th>总价(万)</th></tr></thead>
-            <tbody>
-              ${matches.slice(0, 220).map(({ c, l, st }) => `
-                <tr class="clickable" onclick="jumpToLayout('${esc(c.id)}','${esc(l.id)}')">
-                  <td>${esc(c.district)}</td><td>${esc(c.sector)}</td><td class="fw-600">${esc(c.name)}</td><td>${esc(c.school)}</td>
-                  <td style="color:var(--primary);font-weight:600;">${esc(l.name)}</td><td>${st.count}套</td>
-                  <td class="unit-accent">${st.unit_med}w</td><td>${st.total_min}–${st.total_max}万</td>
-                </tr>
-              `).join("")}
-            </tbody>
-          </table>
-        </div>
-      `;
-    } else {
-      const pq = STATE.peerQuery.trim().toLowerCase();
-      const peers = STATE.core.peers.filter((p) => {
-        if (md !== "全部" && p.district !== md) return false;
-        if (!pq) return true;
-        return (p.compound + " " + p.sector + " " + p.district).toLowerCase().includes(pq);
-      });
-      bodyHtml = `
-        <div style="margin-bottom:8px;">
-          <input type="search" class="text-input" value="${esc(STATE.peerQuery)}" placeholder="搜索其余 ${STATE.core.peers.length} 个小区名或板块..." oninput="STATE_setPeerQuery(this.value)" />
-        </div>
-        <div class="text-xs muted-text" style="margin-bottom:6px;">匹配 ${peers.length} 个参照小区${peers.length > 100 ? "（显示前 100 条，可输入关键词或选大区精查）" : ""} · 点击跳转全部实盘明细</div>
-        <div class="mobile-cards-block list-stack">
-          ${peers.slice(0, 100).map((p) => `
-            <div class="hairline-row tnum" style="cursor:pointer;" onclick="jumpToDealsCompound('${esc(p.compound)}','${esc(p.district)}')">
-              <div class="row-top">
-                <span class="fw-600 text-sm" style="color:var(--primary);">${esc(p.compound)}</span>
-                <span class="text-sm fw-700">${p.stats.unit_med}w/㎡ <span class="muted-text text-xs fw-600">· ${p.stats.count}套</span></span>
-              </div>
-              <div class="row-top text-xs muted-text">
-                <span>${esc(p.district)} · ${esc(p.sector)}</span>
-                <span>总价 ${p.stats.total_min}–${p.stats.total_max}万</span>
-              </div>
-            </div>
-          `).join("")}
-        </div>
-        <div class="desktop-table-block table-scroll" style="max-height:520px;">
-          <table class="data-table tnum">
-            <thead><tr><th>大区</th><th>板块</th><th>小区名称</th><th>实盘数</th><th>中位单价</th><th>单价区间</th><th>总价(万)</th></tr></thead>
-            <tbody>
-              ${peers.slice(0, 200).map((p) => `
-                <tr class="clickable" onclick="jumpToDealsCompound('${esc(p.compound)}','${esc(p.district)}')">
-                  <td>${esc(p.district)}</td><td>${esc(p.sector)}</td><td class="fw-600" style="color:var(--primary);">${esc(p.compound)}</td>
-                  <td>${p.stats.count}套</td><td class="unit-accent">${p.stats.unit_med}w</td>
-                  <td>${p.stats.unit_min}–${p.stats.unit_max}w</td><td>${p.stats.total_min}–${p.stats.total_max}万</td>
-                </tr>
-              `).join("")}
-            </tbody>
-          </table>
-        </div>
-      `;
-    }
-
-    const s4Total = (dc["吴中区"] || 0) + (dc["姑苏区"] || 0) + (dc["吴江区"] || 0) + (dc["相城区"] || 0);
-    document.getElementById("tab-matrix").innerHTML = `
-      <div class="card" style="display:flex;flex-direction:column;gap:10px;">
-        <div class="summary-strip tnum">
-          <div class="stat-chip">全苏州5区：<strong>${m.total_deals}套</strong>（${m.total_compounds_covered}盘）</div>
-          <div class="stat-chip">工业园区：<strong>${dc["工业园区"] || 0}套</strong></div>
-          <div class="stat-chip">其余四大区：<strong>${s4Total}套</strong>（吴中${dc["吴中区"]||0} / 吴江${dc["吴江区"]||0} / 姑苏${dc["姑苏区"]||0} / 相城${dc["相城区"]||0}）</div>
-        </div>
-        ${distChips}
-        <div class="seg-control">
-          <button class="seg-btn ${sub === "sectors" ? "active" : ""}" type="button" onclick="STATE_setMatrixSub('sectors')">板块价带</button>
-          <button class="seg-btn ${sub === "budget" ? "active" : ""}" type="button" onclick="STATE_setMatrixSub('budget')">按预算选户型</button>
-          <button class="seg-btn ${sub === "peers" ? "active" : ""}" type="button" onclick="STATE_setMatrixSub('peers')">其余${STATE.core.peers.length}盘</button>
-        </div>
-        <div>${bodyHtml}</div>
-      </div>
-    `;
-    checkOverflow();
-  }
-
-  window.STATE_setMatrixDist = function (d) { STATE.matrixDistrict = d; renderMatrix(); };
-  window.STATE_setMatrixSub = function (s) { STATE.matrixSubTab = s; renderMatrix(); };
-  window.STATE_setMatrixBudget = function (k) { STATE.matrixBudget = k; renderMatrix(); };
-  window.STATE_setPeerQuery = function (q) { STATE.peerQuery = q; renderMatrix(); };
-
-  window.jumpToLayout = function (cid, lid) {
-    STATE.district = "全部";
-    STATE.sector = "全部";
-    STATE.budget = "all";
-    STATE.query = "";
-    const sEl = document.getElementById("comp-search");
-    const bEl = document.getElementById("budget-filter");
-    if (sEl) sEl.value = "";
-    if (bEl) bEl.value = "all";
-    renderDistrictPills();
-    renderSectorPills();
-    STATE.selectedCompId = cid;
-    STATE.selectedLayoutId = lid;
-    STATE.compSubTab = "layouts";
-    STATE.showAllCompDeals = false;
-    switchTab("explore");
-  };
-
-  window.jumpToDealsCompound = function (cname, dist) {
-    STATE.dealsFilter.district = dist || "全部";
-    STATE.dealsFilter.compound = cname;
-    STATE.dealsFilter.sector = "全部";
-    STATE.dealsPage = 1;
-    switchTab("deals");
-  };
-
+  /* =========================================================
+     TAB 2: FULL CLOSED DEALS LEDGER (查成交)
+     ========================================================= */
   function getFilteredDeals() {
     const src = STATE.allDealsCache || [];
     const f = STATE.dealsFilter;
@@ -1061,7 +1202,7 @@
   function renderDealsTab() {
     if (!STATE.allDealsCache) {
       ensureAllDeals();
-      document.getElementById("tab-deals").innerHTML = `<div class="card text-sm muted-text">正在按需加载全苏州 5 大区 ${STATE.core?.meta?.total_deals || ""} 条实盘明细库...</div>`;
+      document.getElementById("tab-deals").innerHTML = `<div class="card text-sm muted-text" style="margin-top:10px;">正在按需加载全苏州 5 大区 ${STATE.core?.meta?.total_deals || ""} 套真实成交库...</div>`;
       return;
     }
 
@@ -1074,12 +1215,8 @@
     const compounds = ["全部", ...Array.from(new Set(scopedBySec.map((d) => d.compound))).sort()];
 
     const activeFilterCnt = [
-      f.district !== "全部",
-      f.sector !== "全部",
-      f.compound !== "全部",
-      f.year !== "全部",
-      f.areaBucket !== "all",
-      f.sortBy !== "date_desc",
+      f.district !== "全部", f.sector !== "全部", f.compound !== "全部",
+      f.year !== "全部", f.areaBucket !== "all", f.sortBy !== "date_desc",
     ].filter(Boolean).length;
 
     const rows = getFilteredDeals();
@@ -1089,16 +1226,16 @@
     const slice = rows.slice((STATE.dealsPage - 1) * pageSize, STATE.dealsPage * pageSize);
 
     document.getElementById("tab-deals").innerHTML = `
-      <div class="card" style="display:flex;flex-direction:column;gap:10px;">
+      <div class="card" style="display:flex;flex-direction:column;gap:10px;margin-top:10px;">
         <div class="card-head-row">
-          <h2 class="section-title tnum">全量实盘明细（${rows.length} / ${all.length}条）</h2>
-          <button class="pill-btn pill-primary" type="button" onclick="exportFilteredCSV()">导出 CSV</button>
+          <h2 class="section-title tnum">全苏州真实成交（${rows.length} / ${all.length}套）</h2>
+          <button class="bk-btn-sm bk-btn-primary" type="button" onclick="exportFilteredCSV()">导出 CSV</button>
         </div>
 
         <div class="deals-toolbar">
-          <input type="search" value="${esc(f.q)}" placeholder="搜小区 / 学区 / 楼层..." class="text-input" oninput="STATE_updateDealsFilter('q',this.value)" />
-          <button class="pill-btn mobile-only ${activeFilterCnt || STATE.dealsFilterOpen ? "pill-ghost" : ""}" type="button" onclick="STATE_toggleDealsFilter()">
-            筛选${activeFilterCnt ? ` (${activeFilterCnt})` : ""} ▾
+          <input type="search" value="${esc(f.q)}" placeholder="搜任意小区名 / 板块 / 楼层..." class="text-input" oninput="STATE_updateDealsFilter('q',this.value)" />
+          <button class="bk-btn-sm mobile-only ${activeFilterCnt || STATE.dealsFilterOpen ? "bk-btn-primary" : ""}" type="button" onclick="STATE_toggleDealsFilter()">
+            筛选${activeFilterCnt ? `(${activeFilterCnt})` : ""} ▾
           </button>
         </div>
 
@@ -1125,15 +1262,15 @@
               `<option value="${k}" ${f.sortBy === k ? "selected" : ""}>${l}</option>`
             ).join("")}
           </select>
-          ${activeFilterCnt ? `<button class="pill-btn" type="button" onclick="STATE_resetDealsFilter()">清空筛选</button>` : ""}
+          ${activeFilterCnt ? `<button class="bk-btn-sm" type="button" onclick="STATE_resetDealsFilter()">清空筛选</button>` : ""}
         </div>
 
         <div class="mobile-cards-block list-stack">
           ${slice.map((d) => `
             <div class="hairline-row tnum">
               <div class="row-top">
-                <span class="fw-600 text-sm">${esc(d.compound)} <span class="muted-text text-xs">· ${esc(d.district)}/${esc(d.sector)}</span></span>
-                <span class="row-price">${d.total}万 · <span class="unit-accent">${d.unit}w/㎡</span></span>
+                <span class="fw-700 text-sm">${esc(d.compound)} <span class="muted-text text-xs fw-600">· ${esc(d.district)}/${esc(d.sector)}</span></span>
+                <span style="white-space:nowrap;"><strong style="color:var(--price);font-size:15px;">${d.total}万</strong> <span class="text-xs muted-text">${d.unit}w/㎡</span></span>
               </div>
               <div class="row-top text-xs muted-text">
                 <span>${esc(d.date)} · ${d.area}㎡ · ${esc(d.layout_text)}</span>
@@ -1151,7 +1288,7 @@
                 <tr>
                   <td>${esc(d.date)}</td><td>${esc(d.district)}</td><td>${esc(d.sector)}</td><td class="fw-600">${esc(d.compound)}</td>
                   <td>${esc(d.sub || "—")}</td><td>${esc(d.layout_text)}</td><td>${d.area}㎡</td>
-                  <td class="fw-600">${d.total}万</td><td class="unit-accent">${d.unit}w/㎡</td>
+                  <td class="fw-700" style="color:var(--price);">${d.total}万</td><td>${d.unit}w/㎡</td>
                   <td>${esc(d.floor || "—")}</td><td class="muted-text">${esc(d.source)}</td>
                 </tr>
               `).join("")}
@@ -1162,8 +1299,8 @@
         <div class="pager-row text-xs muted-text tnum">
           <span>第 ${STATE.dealsPage} / ${maxPage} 页</span>
           <div style="display:flex;gap:6px;">
-            <button class="pill-btn" type="button" onclick="STATE_stepDealsPage(-1, ${maxPage})">上一页</button>
-            <button class="pill-btn" type="button" onclick="STATE_stepDealsPage(1, ${maxPage})">下一页</button>
+            <button class="bk-btn-sm" type="button" onclick="STATE_stepDealsPage(-1, ${maxPage})">上一页</button>
+            <button class="bk-btn-sm" type="button" onclick="STATE_stepDealsPage(1, ${maxPage})">下一页</button>
           </div>
         </div>
       </div>
@@ -1171,29 +1308,19 @@
     checkOverflow();
   }
 
-  window.STATE_toggleDealsFilter = function () {
-    STATE.dealsFilterOpen = !STATE.dealsFilterOpen;
-    renderDealsTab();
-  };
-
+  window.STATE_toggleDealsFilter = function () { STATE.dealsFilterOpen = !STATE.dealsFilterOpen; renderDealsTab(); };
   window.STATE_resetDealsFilter = function () {
     STATE.dealsFilter = { district: "全部", sector: "全部", compound: "全部", year: "全部", areaBucket: "all", q: "", sortBy: "date_desc" };
     STATE.dealsPage = 1;
     renderDealsTab();
   };
-
   window.STATE_updateDealsFilter = function (key, val, keepPage) {
     STATE.dealsFilter[key] = val;
-    if (key === "district") {
-      STATE.dealsFilter.sector = "全部";
-      STATE.dealsFilter.compound = "全部";
-    } else if (key === "sector") {
-      STATE.dealsFilter.compound = "全部";
-    }
+    if (key === "district") { STATE.dealsFilter.sector = "全部"; STATE.dealsFilter.compound = "全部"; }
+    else if (key === "sector") { STATE.dealsFilter.compound = "全部"; }
     if (!keepPage) STATE.dealsPage = 1;
     renderDealsTab();
   };
-
   window.STATE_stepDealsPage = function (delta, maxPage) {
     const next = STATE.dealsPage + delta;
     if (next >= 1 && next <= maxPage) {
@@ -1203,6 +1330,170 @@
     }
   };
 
+  /* =========================================================
+     TAB 3: MARKET MATRIX & BUDGET REVERSE PICKER (看行情)
+     ========================================================= */
+  function renderMatrix() {
+    const m = STATE.core.meta;
+    const md = STATE.matrixDistrict;
+    const dc = m.district_deal_counts || {};
+    const s4Total = (dc["吴中区"] || 0) + (dc["姑苏区"] || 0) + (dc["吴江区"] || 0) + (dc["相城区"] || 0);
+    const sub = STATE.matrixSubTab;
+    const budgetKey = STATE.matrixBudget;
+
+    const sectors = md === "全部" ? STATE.core.sectors : STATE.core.sectors.filter((s) => s.district === md);
+    const maxU = Math.max(...sectors.map((s) => s.stats.unit_max || 0), 7.5);
+
+    let bodyHtml = "";
+    if (sub === "sectors") {
+      bodyHtml = `
+        <div class="list-stack">
+          ${sectors.map((s, idx) => {
+            const st = s.stats;
+            const leftPct = ((st.unit_min / maxU) * 100).toFixed(1);
+            const wPct = Math.max(3, ((st.unit_max - st.unit_min) / maxU) * 100).toFixed(1);
+            const medPct = ((st.unit_med / maxU) * 100).toFixed(1);
+            const col = CHART_COLORS[idx % CHART_COLORS.length];
+            return `
+              <div class="hairline-row tnum" style="cursor:pointer;" onclick="jumpToAreaFeed('${esc(s.district)}','${esc(s.sector)}')">
+                <div class="row-top">
+                  <span class="fw-700 text-sm"><span class="bk-tag bk-tag-blue" style="margin-right:4px;">${esc(s.district)}</span>${esc(s.sector)}</span>
+                  <span style="white-space:nowrap;"><strong style="color:var(--price);">${st.unit_med}w/㎡</strong> <span class="muted-text text-xs">· ${st.count}套 ›</span></span>
+                </div>
+                <div class="row-top text-xs muted-text">
+                  <span>单价 ${st.unit_min}–${st.unit_max}w</span>
+                  <span>总价 ${st.total_min}–${st.total_max}万</span>
+                </div>
+                <div class="range-track">
+                  <div class="range-fill" style="left:${leftPct}%;width:${wPct}%;background:${col};"></div>
+                  <div class="range-med" style="left:${medPct}%;background:${col};"></div>
+                </div>
+              </div>
+            `;
+          }).join("")}
+        </div>
+      `;
+    } else if (sub === "budget") {
+      const matches = [];
+      STATE.core.compounds.forEach((c) => {
+        if (md !== "全部" && c.district !== md) return;
+        c.layouts.forEach((l) => {
+          const st = l.stats || {};
+          if (!st.count) return;
+          if (matchBudget(st.total_min, st.total_max, budgetKey)) matches.push({ c, l, st });
+        });
+      });
+      matches.sort((a, b) => (a.st.unit_med || 0) - (b.st.unit_med || 0));
+
+      bodyHtml = `
+        <div class="chip-scroll" style="margin-bottom:8px;">
+          ${BUDGET_OPTS.filter((x) => x[0] !== "all").map(([k, lbl]) =>
+            `<button class="pill-btn ${budgetKey === k ? "active" : ""}" type="button" onclick="STATE_setMatrixBudget('${k}')">${lbl}</button>`
+          ).join("")}
+        </div>
+        <div class="text-xs muted-text" style="margin-bottom:6px;">匹配 ${matches.length} 个具体户型 · 点击直接打开小区走势</div>
+        <div class="list-stack">
+          ${matches.slice(0, 80).map(({ c, l, st }) => `
+            <div class="hairline-row tnum" style="cursor:pointer;" onclick="jumpToLayout('${esc(c.id)}','${esc(l.id)}')">
+              <div class="row-top">
+                <span class="fw-700 text-sm">${esc(c.name)} <span class="muted-text text-xs fw-600">· ${esc(c.district)}/${esc(c.sector)}</span></span>
+                <span style="white-space:nowrap;"><strong style="color:var(--price);">${st.total_med}万</strong> <span class="muted-text text-xs">(${st.unit_med}w)</span></span>
+              </div>
+              <div class="row-top text-xs">
+                <span style="color:var(--primary);font-weight:600;">${esc(l.name)}（${st.count}套）</span>
+                <span class="muted-text">${st.total_min}–${st.total_max}万</span>
+              </div>
+            </div>
+          `).join("")}
+        </div>
+      `;
+    } else {
+      const pq = STATE.peerQuery.trim().toLowerCase();
+      const peers = STATE.core.peers.filter((p) => {
+        if (md !== "全部" && p.district !== md) return false;
+        if (!pq) return true;
+        return (p.compound + " " + p.sector + " " + p.district).toLowerCase().includes(pq);
+      });
+      bodyHtml = `
+        <div style="margin-bottom:8px;">
+          <input type="search" class="text-input" value="${esc(STATE.peerQuery)}" placeholder="搜索其余 ${STATE.core.peers.length} 个参照小区..." oninput="STATE_setPeerQuery(this.value)" />
+        </div>
+        <div class="text-xs muted-text" style="margin-bottom:6px;">匹配 ${peers.length} 盘${peers.length > 100 ? "（显示前 100 条）" : ""} · 点击查该盘成交记录</div>
+        <div class="list-stack">
+          ${peers.slice(0, 100).map((p) => `
+            <div class="hairline-row tnum" style="cursor:pointer;" onclick="jumpToDealsCompound('${esc(p.compound)}','${esc(p.district)}')">
+              <div class="row-top">
+                <span class="fw-700 text-sm" style="color:var(--primary);">${esc(p.compound)}</span>
+                <span style="white-space:nowrap;"><strong style="color:var(--price);">${p.stats.total_med}万</strong> <span class="muted-text text-xs">${p.stats.unit_med}w/㎡ · ${p.stats.count}套</span></span>
+              </div>
+              <div class="row-top text-xs muted-text">
+                <span>${esc(p.district)} · ${esc(p.sector)}</span>
+                <span>区间 ${p.stats.total_min}–${p.stats.total_max}万</span>
+              </div>
+            </div>
+          `).join("")}
+        </div>
+      `;
+    }
+
+    document.getElementById("tab-matrix").innerHTML = `
+      <div class="card" style="display:flex;flex-direction:column;gap:10px;margin-top:10px;">
+        <div class="summary-strip tnum">
+          <div class="stat-chip">全苏州5区：<strong>${m.total_deals}套</strong>（${m.total_compounds_covered}盘）</div>
+          <div class="stat-chip">工业园区：<strong>${dc["工业园区"] || 0}套</strong></div>
+          <div class="stat-chip">其余四大区：<strong>${s4Total}套</strong>（吴中${dc["吴中区"]||0} / 吴江${dc["吴江区"]||0} / 姑苏${dc["姑苏区"]||0} / 相城${dc["相城区"]||0}）</div>
+        </div>
+        <div class="chip-scroll">
+          ${["全部", ...DISTRICTS].map((d) => {
+            const n = d === "全部" ? m.total_deals : (dc[d] || 0);
+            return `<button class="pill-btn ${md === d ? "active" : ""}" type="button" onclick="STATE_setMatrixDist('${esc(d)}')">${esc(d === "全部" ? `全部5区(${n})` : `${d}(${n})`)}</button>`;
+          }).join("")}
+        </div>
+        <div class="seg-control" style="display:grid;">
+          <button class="seg-btn ${sub === "sectors" ? "active" : ""}" type="button" onclick="STATE_setMatrixSub('sectors')">板块价带</button>
+          <button class="seg-btn ${sub === "budget" ? "active" : ""}" type="button" onclick="STATE_setMatrixSub('budget')">按预算选户型</button>
+          <button class="seg-btn ${sub === "peers" ? "active" : ""}" type="button" onclick="STATE_setMatrixSub('peers')">其余${STATE.core.peers.length}盘</button>
+        </div>
+        <div>${bodyHtml}</div>
+      </div>
+    `;
+    checkOverflow();
+  }
+
+  window.STATE_setMatrixDist = function (d) { STATE.matrixDistrict = d; renderMatrix(); };
+  window.STATE_setMatrixSub = function (s) { STATE.matrixSubTab = s; renderMatrix(); };
+  window.STATE_setMatrixBudget = function (k) { STATE.matrixBudget = k; renderMatrix(); };
+  window.STATE_setPeerQuery = function (q) { STATE.peerQuery = q; renderMatrix(); };
+
+  window.jumpToAreaFeed = function (dist, sec) {
+    STATE.district = dist;
+    STATE.sector = sec;
+    STATE.view = "list";
+    document.body.setAttribute("data-view", "list");
+    switchTab("explore");
+  };
+
+  window.jumpToLayout = function (cid, lid) {
+    STATE.selectedCompId = cid;
+    STATE.selectedLayoutId = lid;
+    STATE.showAllCompDeals = false;
+    STATE.view = "detail";
+    document.body.setAttribute("data-view", "detail");
+    switchTab("explore");
+    ensureCompoundDeals(cid);
+  };
+
+  window.jumpToDealsCompound = function (cname, dist) {
+    STATE.dealsFilter.district = dist || "全部";
+    STATE.dealsFilter.compound = cname;
+    STATE.dealsFilter.sector = "全部";
+    STATE.dealsPage = 1;
+    switchTab("deals");
+  };
+
+  /* =========================================================
+     TAB 4: ISOLATED NEW BUILDS (看新房)
+     ========================================================= */
   window.STATE_setNbDist = function (d) { STATE.nbDistrict = d; renderNewBuilds(); };
 
   function renderNewBuilds() {
@@ -1210,9 +1501,9 @@
     const nbd = STATE.nbDistrict;
     const nbs = nbd === "全部" ? allNbs : allNbs.filter((n) => n.district === nbd);
     document.getElementById("tab-newbuilds").innerHTML = `
-      <div class="card review-block review-cons" style="display:flex;flex-direction:column;gap:8px;">
-        <div class="fw-600 text-sm" style="color:var(--warning);">五大区在售新盘备案价与尾盘参考（共${allNbs.length}个 · 已与二手实盘严格隔离）</div>
-        <div class="text-xs muted-text">本页数据仅作预算比选参考，绝不混入前 3 页二手成交统计与走势图。</div>
+      <div class="card review-block review-cons" style="display:flex;flex-direction:column;gap:8px;margin-top:10px;">
+        <div class="fw-700 text-sm" style="color:var(--amber);">五大区在售新房与尾盘参考（共${allNbs.length}盘 · 与二手实盘严格隔离）</div>
+        <div class="text-xs muted-text">新房备案/网签参考仅作对比，不参与前 3 页二手成交统计。</div>
         <div class="chip-scroll">
           ${["全部", ...DISTRICTS].map((d) => {
             const cnt = d === "全部" ? allNbs.length : allNbs.filter((x) => x.district === d).length;
@@ -1221,19 +1512,19 @@
         </div>
       </div>
       ${nbs.map((nb) => `
-        <div class="card" style="display:flex;flex-direction:column;gap:10px;margin-top:12px;">
+        <div class="card" style="display:flex;flex-direction:column;gap:8px;margin-top:10px;">
           <div class="row-top">
             <div>
-              <h3 class="comp-h2" style="font-size:18px;"><span class="badge-dist" style="margin-right:6px;">${esc(nb.district)}</span>${esc(nb.name)}</h3>
-              <div class="text-xs muted-text">${esc(nb.sector)} · ${esc(nb.school)} · ${esc(nb.status)}</div>
+              <h3 class="bk-hero-title" style="font-size:17px;"><span class="bk-tag bk-tag-blue" style="margin-right:6px;">${esc(nb.district)}</span>${esc(nb.name)}</h3>
+              <div class="text-xs muted-text" style="margin-top:2px;">${esc(nb.sector)} · ${esc(nb.school)} · ${esc(nb.status)}</div>
             </div>
-            <span class="row-price unit-accent tnum">${esc(nb.unit_price_ref)}</span>
+            <span class="fw-700 tnum" style="color:var(--price);white-space:nowrap;">${esc(nb.unit_price_ref)}</span>
           </div>
           <div class="text-xs muted-text">${esc(nb.specs)}</div>
           <ul class="clean-list">${(nb.layouts || []).map((l) => `<li>${esc(l)}</li>`).join("")}</ul>
           <div class="two-col-desktop" style="display:grid;gap:8px;">
-            <div class="review-block review-pros text-xs"><div class="fw-600" style="color:var(--success);margin-bottom:3px;">优势</div>${fmt(nb.pros)}</div>
-            <div class="review-block review-cons text-xs"><div class="fw-600" style="color:var(--warning);margin-bottom:3px;">提醒</div>${fmt(nb.cons)}</div>
+            <div class="review-block review-pros text-xs"><div class="fw-700" style="color:var(--green);margin-bottom:3px;">亮点</div>${fmt(nb.pros)}</div>
+            <div class="review-block review-cons text-xs"><div class="fw-700" style="color:var(--amber);margin-bottom:3px;">提醒</div>${fmt(nb.cons)}</div>
           </div>
           ${(nb.images && nb.images.length) ? `
             <div class="gallery-grid">
@@ -1251,22 +1542,28 @@
     checkOverflow();
   }
 
+  /* =========================================================
+     TAB SWITCHING, LIGHTBOX & SERVICE WORKER
+     ========================================================= */
   window.switchTab = function (t) {
+    closeFilterPanel();
     STATE.tab = t;
     document.querySelectorAll("[data-tab]").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.tab === t);
     });
-    ["explore", "matrix", "deals", "newbuilds"].forEach((id) => {
+    ["explore", "deals", "matrix", "newbuilds"].forEach((id) => {
       document.getElementById("tab-" + id).classList.toggle("hidden", id !== t);
     });
-    if (t === "explore") renderExplore();
-    if (t === "matrix") renderMatrix();
+    if (t === "explore") {
+      refreshFeedUI();
+      if (STATE.view === "detail" || window.innerWidth >= 960) renderCompoundDetail();
+    }
     if (t === "deals") renderDealsTab();
+    if (t === "matrix") renderMatrix();
     if (t === "newbuilds") renderNewBuilds();
     window.scrollTo({ top: 0 });
   };
 
-  /* Lightbox with Touch Swipe & 2x Zoom */
   window.openLightbox = function (idx) {
     STATE.lbList = window.__CUR_GALLERY || [];
     STATE.lbIdx = idx;
@@ -1330,7 +1627,6 @@
     }, { passive: true });
   }
 
-  /* Install Prompt & Service Worker */
   window.addEventListener("beforeinstallprompt", (e) => {
     e.preventDefault();
     STATE.deferredPrompt = e;
@@ -1353,11 +1649,8 @@
   };
 
   window.applySwUpdate = function () {
-    if (STATE.swWaiting) {
-      STATE.swWaiting.postMessage({ type: "SKIP_WAITING" });
-    } else {
-      window.location.reload();
-    }
+    if (STATE.swWaiting) STATE.swWaiting.postMessage({ type: "SKIP_WAITING" });
+    else window.location.reload();
   };
 
   function registerSW() {
@@ -1386,23 +1679,23 @@
     });
     let refreshing = false;
     navigator.serviceWorker.addEventListener("controllerchange", () => {
-      if (!refreshing) {
-        refreshing = true;
-        window.location.reload();
-      }
+      if (!refreshing) { refreshing = true; window.location.reload(); }
     });
   }
 
   window.addEventListener("resize", () => {
-    if (STATE.core && STATE.tab === "explore") renderCompoundDetail();
-    else checkOverflow();
+    if (STATE.core && STATE.tab === "explore" && (STATE.view === "detail" || window.innerWidth >= 960)) {
+      renderCompoundDetail();
+    } else {
+      checkOverflow();
+    }
   });
 
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       window.closeLightbox();
       window.closeInstallModal();
-      window.closePickerSheet();
+      window.closeFilterPanel();
     }
     if (document.getElementById("lightbox").classList.contains("open")) {
       if (e.key === "ArrowLeft") window.stepLightbox(-1);
@@ -1422,48 +1715,41 @@
       const qComp = params.get("comp");
       const qDist = params.get("dist");
       const qTab = params.get("tab");
-      const qSubTab = params.get("subtab");
-      const qMSub = params.get("msub");
+      const qPanel = params.get("panel");
       const qLayout = params.get("layout");
-      const qDrawer = params.get("drawer");
 
-      if (qDist && DISTRICTS.includes(qDist)) {
-        STATE.district = qDist;
-      }
+      if (qDist && DISTRICTS.includes(qDist)) STATE.district = qDist;
 
-      const filtered = getFilteredCompounds();
-      let initialComp = filtered.find((c) => c.id === "zhongyangjingcheng") || filtered[0] || STATE.core.compounds[0];
+      let initialComp = STATE.core.compounds.find((c) => c.id === "zhongyangjingcheng") || STATE.core.compounds[0];
       if (qComp) {
         const hit = STATE.core.compounds.find((c) => c.id === qComp || c.name === qComp);
-        if (hit) initialComp = hit;
+        if (hit) {
+          initialComp = hit;
+          STATE.view = "detail";
+          document.body.setAttribute("data-view", "detail");
+        }
       }
       STATE.selectedCompId = initialComp ? initialComp.id : "";
       if (qLayout && initialComp && initialComp.layouts.some((l) => l.id === qLayout)) {
         STATE.selectedLayoutId = qLayout;
       }
-      if (qSubTab && ["layouts", "review", "deals", "gallery"].includes(qSubTab)) {
-        STATE.compSubTab = qSubTab;
-      }
-      if (qMSub && ["sectors", "budget", "peers"].includes(qMSub)) {
-        STATE.matrixSubTab = qMSub;
-      }
 
       renderHeaderMeta();
-      renderDistrictPills();
-      renderSectorPills();
-
-      if (qTab && ["explore", "matrix", "deals", "newbuilds"].includes(qTab)) {
+      if (qTab && ["explore", "deals", "matrix", "newbuilds"].includes(qTab)) {
         window.switchTab(qTab);
       } else {
         window.switchTab("explore");
       }
 
-      if (qDrawer === "1" && STATE.tab === "explore") {
-        window.openPickerSheet();
+      if (STATE.view === "detail" || window.innerWidth >= 960) {
+        ensureCompoundDeals(STATE.selectedCompId);
+      }
+      if (qPanel && ["area", "price", "more", "sort"].includes(qPanel)) {
+        window.toggleFilterPanel(qPanel);
       }
     } catch (err) {
       window.__recordPwaError("Boot failed: " + err);
-      document.getElementById("comp-detail").innerHTML = `<div class="card">加载数据失败：${esc(err)}</div>`;
+      document.getElementById("comp-feed").innerHTML = `<div class="card">加载数据失败：${esc(err)}</div>`;
     }
   }
 
