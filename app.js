@@ -2156,7 +2156,7 @@
       let corePct = 0, thumbPct = 0;
       let coreStage = "", thumbStage = "";
       let coreDone = false, appRendered = false;
-      const CORE_EST = 2303142, THUMB_EST = 1633128, TOTAL_EST = CORE_EST + THUMB_EST;
+      const CORE_EST = 2403337, THUMB_EST = 1633128, TOTAL_EST = CORE_EST + THUMB_EST;
 
       const finishRender = () => {
         if (appRendered || !STATE.core) return;
