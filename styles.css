@@ -95,10 +95,129 @@ button, input, select {
   position: sticky;
   top: 0;
   z-index: 50;
+  padding-top: env(safe-area-inset-top, 0px);
   background: var(--header-bg);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--hairline);
+}
+
+/* Global Top Slim Progress Bar */
+.top-prog-track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: transparent;
+  overflow: hidden;
+  opacity: 1;
+  transition: opacity 0.28s ease;
+  pointer-events: none;
+}
+
+.top-prog-track.done {
+  opacity: 0;
+}
+
+.top-prog-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #3072f6 0%, #00ae66 100%);
+  border-radius: 0 3px 3px 0;
+  transition: width 0.2s ease-out;
+}
+
+/* Inline Loading Progress Card & Skeleton Shimmer */
+.bk-loading-box {
+  margin: 12px 2px;
+  padding: 14px;
+  border-radius: 10px;
+  background: var(--subtle);
+  border: 1px solid var(--hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bk-load-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.bk-prog-track {
+  width: 100%;
+  height: 7px;
+  border-radius: 99px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.bk-prog-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: linear-gradient(90deg, #3072f6 0%, #3b82f6 65%, #00ae66 100%);
+  transition: width 0.18s ease-out;
+}
+
+.bk-load-sub {
+  font-size: 12px;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.bk-skel-card {
+  display: flex;
+  gap: 12px;
+  padding: 14px 2px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.bk-skel-thumb {
+  width: 102px;
+  height: 78px;
+  border-radius: 8px;
+  flex-shrink: 0;
+}
+
+.bk-skel-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 2px 0;
+}
+
+.bk-skel-line {
+  height: 14px;
+  border-radius: 6px;
+}
+
+.bk-skel-line.w40 { width: 40%; }
+.bk-skel-line.w45 { width: 45%; }
+.bk-skel-line.w50 { width: 50%; }
+.bk-skel-line.w55 { width: 55%; }
+.bk-skel-line.w60 { width: 60%; }
+.bk-skel-line.w65 { width: 65%; }
+.bk-skel-line.w75 { width: 75%; }
+.bk-skel-line.w80 { width: 80%; }
+.bk-skel-line.w85 { width: 85%; }
+
+@keyframes skelShimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+.skel-shimmer {
+  background: linear-gradient(90deg, var(--subtle) 25%, var(--hairline) 50%, var(--subtle) 75%);
+  background-size: 200% 100%;
+  animation: skelShimmer 1.3s infinite linear;
 }
 
 .header-inner {
@@ -262,7 +381,7 @@ body[data-view="detail"] .bk-detail-pane { display: flex; flex-direction: column
 /* Sticky Beike Search + Filter Header inside Feed */
 .bk-sticky-bar {
   position: sticky;
-  top: 48px;
+  top: calc(48px + env(safe-area-inset-top, 0px));
   z-index: 35;
   background: var(--card);
   margin: 0 -12px;
@@ -750,7 +869,7 @@ body[data-view="detail"] .bk-detail-pane { display: flex; flex-direction: column
    ========================================================= */
 .bk-detail-topbar {
   position: sticky;
-  top: 48px;
+  top: calc(48px + env(safe-area-inset-top, 0px));
   z-index: 35;
   display: flex;
   align-items: center;
@@ -1250,6 +1369,7 @@ body[data-view="detail"] .bk-detail-pane { display: flex; flex-direction: column
 .lb-caption { font-size: 13px; font-weight: 600; flex: 1 1 200px; }
 .lb-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .lb-stage {
+  position: relative;
   flex: 1;
   min-height: 200px;
   max-height: 70vh;
@@ -1260,6 +1380,23 @@ body[data-view="detail"] .bk-detail-pane { display: flex; flex-direction: column
   display: flex;
   align-items: center;
   justify-content: center;
+}
+.lb-hd-bar {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.84);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
 }
 .lb-stage.zoomed { display: block; }
 .lb-stage img { max-width: 100%; max-height: 67vh; object-fit: contain; display: block; margin: 0 auto; cursor: zoom-in; }

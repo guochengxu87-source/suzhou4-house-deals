@@ -1,4 +1,4 @@
-const CACHE_NAME = "sz5-pwa-v5-beike";
+const CACHE_NAME = "sz5-pwa-v6-progress";
 const PRECACHE_URLS = [
   "./",
   "./index.html",
@@ -6,6 +6,7 @@ const PRECACHE_URLS = [
   "./app.js",
   "./manifest.webmanifest",
   "./data/core.json",
+  "./data/thumbs.json",
   "./icons/icon-192.png",
   "./icons/icon-512.png"
 ];

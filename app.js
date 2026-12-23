@@ -122,6 +122,13 @@
     return relPath.startsWith("./") ? relPath : "./" + relPath.replace(/^\/+/, "");
   }
 
+  function resolveThumb(relPath) {
+    if (!relPath) return "";
+    const clean = relPath.replace(/^\.\//, "").replace(/^\/+/, "");
+    if (STATE.thumbs && STATE.thumbs[clean]) return STATE.thumbs[clean];
+    return resolveAsset(relPath);
+  }
+
   function shortLayoutLabel(l) {
     const name = String(l.name || "").trim();
     const m = name.match(/\d+(?:[–\-~.]\d+)*(?:㎡|平)/);
@@ -527,7 +534,7 @@
       const isFav = STATE.favorites.includes(c.id);
       const isSelDesk = c.id === STATE.selectedCompId;
       const thumbHtml = cover
-        ? `<img src="${resolveAsset(cover)}" alt="${esc(c.name)}" loading="lazy" /><span class="bk-thumb-badge">${esc(shortDistrict(c.district))}</span>`
+        ? `<img src="${resolveThumb(cover)}" alt="${esc(c.name)}" /><span class="bk-thumb-badge">${esc(shortDistrict(c.district))}</span>`
         : `<div class="bk-thumb-placeholder">
              <div class="bk-thumb-ph-dist">${esc(c.district)}</div>
              <div class="bk-thumb-ph-cnt tnum">${st.count || 0}套</div>
@@ -661,15 +668,122 @@
   });
 
   /* =========================================================
+     STREAMING FETCH WITH REAL DOWNLOAD PROGRESS BAR
+     ========================================================= */
+  let topProgHideTimer = null;
+
+  function fmtBytes(bytes) {
+    if (!bytes || bytes <= 0) return "0 KB";
+    if (bytes >= 1048576) return (bytes / 1048576).toFixed(2) + " MB";
+    return Math.max(1, Math.round(bytes / 1024)) + " KB";
+  }
+
+  function setTopProgress(pct, done = false) {
+    const track = document.getElementById("top-progress-track");
+    const fill = document.getElementById("top-progress-fill");
+    if (!track || !fill) return;
+    if (topProgHideTimer) { clearTimeout(topProgHideTimer); topProgHideTimer = null; }
+    track.classList.remove("done");
+    const clamped = Math.max(4, Math.min(100, Math.round(pct)));
+    fill.style.width = clamped + "%";
+    if (done || clamped >= 100) {
+      topProgHideTimer = setTimeout(() => { track.classList.add("done"); }, 260);
+    }
+  }
+
+  async function fetchJsonWithProgress(url, expectedBytes, onProgress) {
+    let creepPct = 10;
+    const emit = (pct, loaded, total, stage) => {
+      setTopProgress(pct, pct >= 100);
+      if (onProgress) onProgress({ pct: Math.round(pct), loaded, total, stage });
+    };
+    emit(creepPct, 0, expectedBytes, "正在连接服务器...");
+
+    // Gentle handshake creep so user never sees a frozen bar on slow cellular/GitHub CDN
+    let gotResponse = false;
+    const creepTimer = setInterval(() => {
+      if (gotResponse) return;
+      creepPct = Math.min(28, creepPct + 3);
+      emit(creepPct, 0, expectedBytes, "正在握手并请求数据（网络偏慢时请稍候）...");
+    }, 450);
+
+    try {
+      const resp = await fetch(url);
+      gotResponse = true;
+      clearInterval(creepTimer);
+      if (!resp.ok) throw new Error("HTTP " + resp.status);
+
+      const contentEncoding = (resp.headers.get("Content-Encoding") || "").toLowerCase();
+      const hdrLen = parseInt(resp.headers.get("Content-Length") || "0", 10);
+      // Note: ReadableStream yields DECOMPRESSED bytes; if gzip/br, use known uncompressed estimate
+      const totalEst = (!contentEncoding && hdrLen > 0) ? hdrLen : Math.max(expectedBytes || 0, hdrLen || 0);
+
+      if (!resp.body || !resp.body.getReader) {
+        emit(72, 0, totalEst, "正在下载并解析数据...");
+        const data = await resp.json();
+        emit(100, totalEst, totalEst, "加载完成");
+        return data;
+      }
+
+      const reader = resp.body.getReader();
+      const chunks = [];
+      let loaded = 0;
+      let lastEmitTs = 0;
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+        loaded += value.byteLength;
+        const now = Date.now();
+        if (now - lastEmitTs >= 80) {
+          lastEmitTs = now;
+          const pct = totalEst > 0
+            ? Math.min(94, Math.max(20, 18 + (loaded / totalEst) * 76))
+            : Math.min(92, 24 + Math.log10(1 + loaded / 4096) * 26);
+          emit(pct, loaded, totalEst, `已下载 ${fmtBytes(loaded)}${totalEst ? " / 约 " + fmtBytes(totalEst) : ""}`);
+        }
+      }
+
+      emit(96, loaded, Math.max(loaded, totalEst), "正在解析 JSON 与构建索引...");
+      const merged = new Uint8Array(loaded);
+      let pos = 0;
+      for (let i = 0; i < chunks.length; i++) {
+        merged.set(chunks[i], pos);
+        pos += chunks[i].byteLength;
+      }
+      const text = new TextDecoder("utf-8").decode(merged);
+      const json = JSON.parse(text);
+      emit(100, loaded, loaded, "加载完成");
+      return json;
+    } catch (err) {
+      clearInterval(creepTimer);
+      setTopProgress(100, true);
+      throw err;
+    }
+  }
+
+  /* =========================================================
      DATA FETCHING (LAZY SHARDS)
      ========================================================= */
   async function ensureCompoundDeals(cid) {
     if (!cid || STATE.dealsCache[cid] || STATE.dealsLoadingId === cid) return;
     STATE.dealsLoadingId = cid;
+    STATE.dealsLoadPct = 15;
     try {
-      const resp = await fetch(`./data/deals/${encodeURIComponent(cid)}.json`);
-      if (!resp.ok) throw new Error("HTTP " + resp.status);
-      const data = await resp.json();
+      const data = await fetchJsonWithProgress(
+        `./data/deals/${encodeURIComponent(cid)}.json`,
+        16000,
+        ({ pct, stage }) => {
+          STATE.dealsLoadPct = pct;
+          const bar = document.getElementById("comp-deals-prog-bar");
+          const pEl = document.getElementById("comp-deals-prog-pct");
+          const sEl = document.getElementById("comp-deals-prog-sub");
+          if (bar) bar.style.width = pct + "%";
+          if (pEl) pEl.textContent = pct + "%";
+          if (sEl) sEl.textContent = stage;
+        }
+      );
       STATE.dealsCache[cid] = Array.isArray(data.deals) ? data.deals : [];
     } catch (err) {
       window.__recordPwaError("Load compound deals failed (" + cid + "): " + err);
@@ -684,18 +798,39 @@
   async function ensureAllDeals() {
     if (STATE.allDealsCache || STATE.allDealsLoading) return;
     STATE.allDealsLoading = true;
+    STATE.allDealsError = "";
+    STATE.allDealsPct = 10;
+    STATE.allDealsStage = "正在连接全库明细...";
     try {
-      const resp = await fetch("./data/deals_all.json");
-      if (!resp.ok) throw new Error("HTTP " + resp.status);
-      const arr = await resp.json();
+      const arr = await fetchJsonWithProgress(
+        "./data/deals_all.json",
+        2800000,
+        ({ pct, stage }) => {
+          STATE.allDealsPct = pct;
+          STATE.allDealsStage = stage;
+          const bar = document.getElementById("all-deals-prog-bar");
+          const pEl = document.getElementById("all-deals-prog-pct");
+          const sEl = document.getElementById("all-deals-prog-sub");
+          if (bar) bar.style.width = pct + "%";
+          if (pEl) pEl.textContent = pct + "%";
+          if (sEl) sEl.textContent = stage;
+        }
+      );
       STATE.allDealsCache = Array.isArray(arr) ? arr : [];
     } catch (err) {
+      STATE.allDealsError = String(err);
       window.__recordPwaError("Load deals_all.json failed: " + err);
     } finally {
       STATE.allDealsLoading = false;
       if (STATE.tab === "deals") renderDealsTab();
     }
   }
+
+  window.retryAllDeals = function () {
+    STATE.allDealsCache = null;
+    STATE.allDealsError = "";
+    renderDealsTab();
+  };
 
   /* =========================================================
      BEIKE-STYLE COMPOUND DETAIL PAGE & SIP SVG TREND CHART
@@ -788,8 +923,18 @@
     });
 
     if (!allPoints.length) {
-      if (STATE.dealsLoadingId === comp.id) {
-        return `<div class="chart-readout"><span>正在加载该小区逐套实盘走势...</span></div>`;
+      if (STATE.dealsLoadingId === comp.id || !STATE.dealsCache[comp.id]) {
+        const p = STATE.dealsLoadPct || 18;
+        return `
+          <div class="bk-loading-box" style="margin:4px 0;">
+            <div class="bk-load-head">
+              <span class="fw-600 text-xs">正在加载「${esc(comp.name)}」逐套实盘走势...</span>
+              <span class="fw-700 text-xs tnum" style="color:var(--primary);" id="comp-deals-prog-pct">${p}%</span>
+            </div>
+            <div class="bk-prog-track"><div class="bk-prog-fill" id="comp-deals-prog-bar" style="width:${p}%;"></div></div>
+            <div class="bk-load-sub tnum" id="comp-deals-prog-sub">拉取该小区历史成交中...</div>
+          </div>
+        `;
       }
       return `<div class="chart-readout"><span>该户型暂无带日期的实盘样本，请切换其他户型查看。</span></div>`;
     }
@@ -974,7 +1119,7 @@
         <div class="bk-photo-strip">
           ${imgs.map((im, idx) => `
             <div class="bk-photo-card" onclick="openLightbox(${idx})">
-              <img src="${resolveAsset(im.file)}" alt="${esc(im.caption)}" loading="lazy" />
+              <img src="${resolveThumb(im.file)}" alt="${esc(im.caption)}" />
               <div class="bk-photo-cap">${esc(im.caption)} (${idx + 1}/${imgs.length})</div>
             </div>
           `).join("")}
@@ -1055,7 +1200,7 @@
               <div class="bk-layout-card ${isActive ? "active" : ""}" onclick="selectLayout('${esc(l.id)}', true)">
                 <div class="bk-ly-thumb" ${l.img ? `onclick="event.stopPropagation();openLightboxByFile('${esc(l.img)}')"` : ""}>
                   ${l.img
-                    ? `<img src="${resolveAsset(l.img)}" alt="${esc(l.name)}" loading="lazy" />`
+                    ? `<img src="${resolveThumb(l.img)}" alt="${esc(l.name)}" />`
                     : `<span class="dot-swatch" style="background:${col};width:10px;height:10px;margin-bottom:4px;"></span>
                        <span class="text-xs fw-700 tnum">${esc(shortLayoutLabel(l))}</span>
                        <span style="font-size:10px;color:var(--muted);">${lst.count || 0}套</span>`
@@ -1201,8 +1346,30 @@
 
   function renderDealsTab() {
     if (!STATE.allDealsCache) {
+      if (STATE.allDealsError) {
+        document.getElementById("tab-deals").innerHTML = `
+          <div class="card" style="margin-top:10px;text-align:center;padding:24px 14px;">
+            <div class="fw-700 text-sm" style="margin-bottom:6px;">全量成交库加载超时或中断</div>
+            <div class="text-xs muted-text" style="margin-bottom:12px;">${esc(STATE.allDealsError)}</div>
+            <button class="bk-btn-sm bk-btn-primary" type="button" onclick="retryAllDeals()">重新加载</button>
+          </div>
+        `;
+        return;
+      }
       ensureAllDeals();
-      document.getElementById("tab-deals").innerHTML = `<div class="card text-sm muted-text" style="margin-top:10px;">正在按需加载全苏州 5 大区 ${STATE.core?.meta?.total_deals || ""} 套真实成交库...</div>`;
+      const pct = STATE.allDealsPct || 12;
+      document.getElementById("tab-deals").innerHTML = `
+        <div class="card" style="margin-top:10px;">
+          <div class="bk-loading-box" style="margin:0;">
+            <div class="bk-load-head">
+              <span class="fw-700 text-sm">正在下载全苏州 5 大区 ${STATE.core?.meta?.total_deals || "8,606"} 套实盘明细...</span>
+              <span class="fw-700 text-sm tnum" style="color:var(--primary);" id="all-deals-prog-pct">${pct}%</span>
+            </div>
+            <div class="bk-prog-track"><div class="bk-prog-fill" id="all-deals-prog-bar" style="width:${pct}%;"></div></div>
+            <div class="bk-load-sub tnum" id="all-deals-prog-sub">${esc(STATE.allDealsStage || "约 2.8 MB，下载完成后本地缓存秒开")}</div>
+          </div>
+        </div>
+      `;
       return;
     }
 
@@ -1530,7 +1697,7 @@
             <div class="gallery-grid">
               ${nb.images.map((im) => `
                 <div class="thumb-card" onclick="openStandaloneLb('${esc(im.file)}','${esc(im.caption)}')">
-                  <img src="${resolveAsset(im.file)}" alt="${esc(im.caption)}" loading="lazy" />
+                  <img src="${resolveThumb(im.file)}" alt="${esc(im.caption)}" />
                   <div class="thumb-cap">${esc(im.caption)}</div>
                 </div>
               `).join("")}
@@ -1584,15 +1751,74 @@
     showLb();
   };
 
+  let lbReqSeq = 0;
+
+  async function loadHdImageIntoLightbox(file, seq) {
+    const hdBar = document.getElementById("lb-hd-bar");
+    const hdText = document.getElementById("lb-hd-text");
+    const hdFill = document.getElementById("lb-hd-fill");
+    const imgEl = document.getElementById("lb-img");
+    if (!STATE.hdBlobCache) STATE.hdBlobCache = {};
+    if (STATE.hdBlobCache[file]) {
+      if (seq === lbReqSeq) {
+        imgEl.src = STATE.hdBlobCache[file];
+        if (hdBar) hdBar.classList.add("hidden");
+      }
+      return;
+    }
+    if (hdBar) hdBar.classList.remove("hidden");
+    if (hdText) hdText.textContent = "加载高清原图 15%...";
+    if (hdFill) hdFill.style.width = "15%";
+    try {
+      const resp = await fetch(resolveAsset(file));
+      if (!resp.ok) throw new Error("HTTP " + resp.status);
+      const total = parseInt(resp.headers.get("Content-Length") || "0", 10) || 180000;
+      let blob;
+      if (resp.body && resp.body.getReader) {
+        const reader = resp.body.getReader();
+        const parts = [];
+        let loaded = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          parts.push(value);
+          loaded += value.byteLength;
+          if (seq !== lbReqSeq) return;
+          const pct = Math.min(95, Math.max(20, Math.round((loaded / total) * 100)));
+          if (hdText) hdText.textContent = `加载高清原图 ${pct}%`;
+          if (hdFill) hdFill.style.width = pct + "%";
+        }
+        blob = new Blob(parts, { type: "image/webp" });
+      } else {
+        blob = await resp.blob();
+      }
+      const objUrl = URL.createObjectURL(blob);
+      STATE.hdBlobCache[file] = objUrl;
+      if (seq === lbReqSeq) {
+        imgEl.src = objUrl;
+        if (hdBar) hdBar.classList.add("hidden");
+      }
+    } catch (_) {
+      if (seq === lbReqSeq && hdText) {
+        hdText.textContent = "原图加载偏慢（当前为预览图）";
+        if (hdFill) hdFill.style.width = "100%";
+      }
+    }
+  }
+
   function showLb() {
     const it = STATE.lbList[STATE.lbIdx];
     if (!it) return;
-    document.getElementById("lb-img").src = resolveAsset(it.file);
+    lbReqSeq += 1;
+    const seq = lbReqSeq;
+    // Show instant preloaded thumbnail immediately so lightbox is NEVER blank, then swap in HD
+    document.getElementById("lb-img").src = resolveThumb(it.file);
     document.getElementById("lb-caption").textContent = `${it.caption} (${STATE.lbIdx + 1}/${STATE.lbList.length})`;
     const stage = document.getElementById("lb-stage");
     stage.classList.toggle("zoomed", STATE.lbZoomed);
     document.getElementById("lb-zoom-btn").textContent = STATE.lbZoomed ? "还原" : "放大";
     document.getElementById("lightbox").classList.add("open");
+    loadHdImageIntoLightbox(it.file, seq);
   }
 
   window.toggleLightboxZoom = function () {
@@ -1703,15 +1929,68 @@
     }
   });
 
+  window.retryBoot = function () {
+    boot();
+  };
+
   async function boot() {
     loadPrefs();
     registerSW();
+    const updateBootUI = (title, pct, stage) => {
+      const tEl = document.getElementById("boot-load-title");
+      const pEl = document.getElementById("boot-load-pct");
+      const bEl = document.getElementById("boot-load-bar");
+      const sEl = document.getElementById("boot-load-sub");
+      const lbl = document.getElementById("cutoff-label");
+      if (tEl && title) tEl.textContent = title;
+      if (pEl) pEl.textContent = pct + "%";
+      if (bEl) bEl.style.width = pct + "%";
+      if (sEl) sEl.textContent = stage;
+      if (lbl && !STATE.ready) lbl.textContent = `加载数据与图片中 ${pct}%`;
+      setTopProgress(pct, pct >= 100);
+    };
     try {
-      const resp = await fetch("./data/core.json");
-      if (!resp.ok) throw new Error("Failed loading ./data/core.json HTTP " + resp.status);
-      STATE.core = await resp.json();
-
       const params = new URLSearchParams(window.location.search);
+      if (params.get("demo_loading") === "1") {
+        updateBootUI("[2/2] 正在预加载 223 张户型与实盘缩略图...", 64, "已加载 1.02 MB / 约 1.57 MB · 加载完毕统一显示");
+        checkOverflow();
+        return;
+      }
+
+      // Parallel preload: core.json (~1.59MB) + thumbs.json (~1.57MB) simultaneously for 2x faster startup!
+      let coreLoaded = 0, thumbLoaded = 0;
+      let corePct = 0, thumbPct = 0;
+      const CORE_EST = 1593283, THUMB_EST = 1644257, TOTAL_EST = CORE_EST + THUMB_EST;
+      const syncCombinedProgress = () => {
+        const pct = Math.min(99, Math.max(8, Math.round(corePct * 0.5 + thumbPct * 0.5)));
+        const got = coreLoaded + thumbLoaded;
+        const stage = got > 0
+          ? `已加载 ${fmtBytes(got)} / 约 ${fmtBytes(TOTAL_EST)}（数据 + 223张缩略图）`
+          : "正在并行拉取实盘数据与全部缩略图...";
+        updateBootUI("正在加载五大区实盘与全部图片...", pct, stage);
+      };
+
+      const [coreData, thumbsData] = await Promise.all([
+        fetchJsonWithProgress("./data/core.json", CORE_EST, ({ pct, loaded }) => {
+          corePct = pct;
+          coreLoaded = loaded || coreLoaded;
+          syncCombinedProgress();
+        }),
+        fetchJsonWithProgress("./data/thumbs.json", THUMB_EST, ({ pct, loaded }) => {
+          thumbPct = pct;
+          thumbLoaded = loaded || thumbLoaded;
+          syncCombinedProgress();
+        }).catch((tErr) => {
+          window.__recordPwaError("Thumbs bundle fallback: " + tErr);
+          return {};
+        }),
+      ]);
+
+      STATE.core = coreData;
+      STATE.thumbs = thumbsData || {};
+      STATE.ready = true;
+      updateBootUI("加载完成", 100, "全部实盘与 223 张缩略图就绪");
+
       const qComp = params.get("comp");
       const qDist = params.get("dist");
       const qTab = params.get("tab");
@@ -1735,21 +2014,26 @@
       }
 
       renderHeaderMeta();
+      if (STATE.view === "detail" || window.innerWidth >= 960) {
+        ensureCompoundDeals(STATE.selectedCompId);
+      }
       if (qTab && ["explore", "deals", "matrix", "newbuilds"].includes(qTab)) {
         window.switchTab(qTab);
       } else {
         window.switchTab("explore");
-      }
-
-      if (STATE.view === "detail" || window.innerWidth >= 960) {
-        ensureCompoundDeals(STATE.selectedCompId);
       }
       if (qPanel && ["area", "price", "more", "sort"].includes(qPanel)) {
         window.toggleFilterPanel(qPanel);
       }
     } catch (err) {
       window.__recordPwaError("Boot failed: " + err);
-      document.getElementById("comp-feed").innerHTML = `<div class="card">加载数据失败：${esc(err)}</div>`;
+      document.getElementById("comp-feed").innerHTML = `
+        <div class="bk-loading-box" style="text-align:center;">
+          <div class="fw-700 text-sm">数据加载失败或网络超时</div>
+          <div class="text-xs muted-text">${esc(err)}</div>
+          <div><button class="bk-btn-sm bk-btn-primary" type="button" onclick="retryBoot()">点击重新加载</button></div>
+        </div>
+      `;
     }
   }
 

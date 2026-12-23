@@ -2,13 +2,13 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#ffffff" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="苏州实盘" />
-  <meta name="build-id" content="v5-beike-ui" />
+  <meta name="build-id" content="v6-beike-progress" />
   <meta name="pwa-errors" id="pwa-errors-meta" content="0" />
   <title>苏州五区实盘 · 真实成交找房</title>
   <link rel="manifest" href="./manifest.webmanifest" />
@@ -49,6 +49,10 @@
         <button id="theme-btn" class="icon-btn" type="button" onclick="toggleTheme()" aria-label="切换深浅色主题">🌙</button>
         <button id="install-btn" class="bk-btn-sm bk-btn-primary" type="button" onclick="triggerInstall()">装到桌面</button>
       </div>
+    </div>
+    <!-- Global Top Slim Progress Bar -->
+    <div id="top-progress-track" class="top-prog-track" aria-hidden="true">
+      <div id="top-progress-fill" class="top-prog-fill" style="width:8%;"></div>
     </div>
   </header>
 
@@ -96,8 +100,20 @@
           <!-- Active Filter Summary Count Bar -->
           <div class="bk-feed-meta" id="bk-feed-meta"></div>
 
-          <!-- Beike-Style Compound Feed List -->
-          <div class="bk-feed-list" id="comp-feed"></div>
+          <!-- Beike-Style Compound Feed List (Initial Loading Progress + Skeleton before JS renders) -->
+          <div class="bk-feed-list" id="comp-feed">
+            <div class="bk-loading-box" id="boot-loading-box">
+              <div class="bk-load-head">
+                <span class="fw-700 text-sm" id="boot-load-title">[1/2] 正在加载五大区实盘数据...</span>
+                <span class="fw-700 text-sm tnum" style="color:var(--primary);" id="boot-load-pct">8%</span>
+              </div>
+              <div class="bk-prog-track"><div class="bk-prog-fill" id="boot-load-bar" style="width:8%;"></div></div>
+              <div class="bk-load-sub tnum" id="boot-load-sub">数据与全部缩略图加载完成后统一显示，首次约 2–4 秒，之后本地秒开</div>
+            </div>
+            <div class="bk-skel-card"><div class="bk-skel-thumb skel-shimmer"></div><div class="bk-skel-body"><div class="bk-skel-line w60 skel-shimmer"></div><div class="bk-skel-line w85 skel-shimmer"></div><div class="bk-skel-line w45 skel-shimmer"></div></div></div>
+            <div class="bk-skel-card"><div class="bk-skel-thumb skel-shimmer"></div><div class="bk-skel-body"><div class="bk-skel-line w55 skel-shimmer"></div><div class="bk-skel-line w80 skel-shimmer"></div><div class="bk-skel-line w40 skel-shimmer"></div></div></div>
+            <div class="bk-skel-card"><div class="bk-skel-thumb skel-shimmer"></div><div class="bk-skel-body"><div class="bk-skel-line w65 skel-shimmer"></div><div class="bk-skel-line w75 skel-shimmer"></div><div class="bk-skel-line w50 skel-shimmer"></div></div></div>
+          </div>
         </div>
 
         <!-- Right/Secondary: Beike-Style Compound Detail Page -->
@@ -153,6 +169,10 @@
         </div>
       </div>
       <div id="lb-stage" class="lb-stage">
+        <div id="lb-hd-bar" class="lb-hd-bar hidden">
+          <span id="lb-hd-text">正在加载高清原图...</span>
+          <div class="bk-prog-track" style="width:120px;height:5px;"><div class="bk-prog-fill" id="lb-hd-fill" style="width:20%;"></div></div>
+        </div>
         <img id="lb-img" src="" alt="" onclick="toggleLightboxZoom()" />
       </div>
       <div class="muted-text text-xs lb-hint">左右滑动切图 · 点击图片放大查看户型与表格细节</div>
