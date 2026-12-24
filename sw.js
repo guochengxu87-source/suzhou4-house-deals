@@ -1,4 +1,4 @@
-const CACHE_NAME = "sz5-pwa-v9.2-dossier";
+const CACHE_NAME = "sz5-pwa-v9.3-dossier";
 // Only precache lightweight app shell (~40KB) — NEVER fight page for MB-sized data downloads!
 const PRECACHE_URLS = [
   "./",

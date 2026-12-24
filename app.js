@@ -49,6 +49,7 @@
     selectedCompId: "",
     selectedLayoutId: "all",
     chartMetric: "total",
+    showLegacyYears: false,
     showAllCompDeals: false,
     activeAnchor: "trend",
     dealsCache: {},
@@ -57,7 +58,7 @@
     allDealsLoading: false,
     dealsPage: 1,
     dealsFilterOpen: false,
-    dealsFilter: { district: "全部", sector: "全部", compound: "全部", year: "全部", areaBucket: "all", q: "", sortBy: "date_desc" },
+    dealsFilter: { district: "全部", sector: "全部", compound: "全部", year: "2026", areaBucket: "all", q: "", sortBy: "date_desc" },
     matrixSubTab: "sectors",
     matrixDistrict: "全部",
     matrixBudget: "200-500",
@@ -228,7 +229,7 @@
     const m = STATE.core.meta;
     const cutoff = (m.date_range || "").split("至").pop().trim();
     const lbl = document.getElementById("cutoff-label");
-    if (lbl) lbl.textContent = `纯实盘 · ${m.total_deals}套 · 5大区(${m.total_compounds_covered}盘) · 截至${cutoff.slice(2)}`;
+    if (lbl) lbl.textContent = `纯实盘 · ${m.total_deals}套(${m.stats_scope || "2026"}) · 5大区(${m.total_compounds_covered}盘) · 截至${cutoff.slice(2)}`;
   }
 
   /* =========================================================
@@ -541,7 +542,7 @@
         : `<div class="bk-thumb-placeholder">
              <div class="bk-thumb-ph-dist">${esc(c.district)}</div>
              <div class="bk-thumb-ph-cnt tnum">${st.count || 0}套</div>
-             <div class="bk-thumb-ph-sub">近3年实盘</div>
+             <div class="bk-thumb-ph-sub">${c.stats_scope === "2024–2025" ? "24–25样本" : "2026实盘"}</div>
            </div>`;
 
       const tags = [];
@@ -582,7 +583,7 @@
     if (peerHits.length) {
       html += `<div class="bk-peer-divider">更多参照小区（点击查看逐套真实成交）</div>`;
       html += peerHits.map((p) => `
-        <article class="bk-card-item" onclick="jumpToDealsCompound('${esc(p.compound)}','${esc(p.district)}')">
+        <article class="bk-card-item" onclick="jumpToDealsCompound('${esc(p.compound)}','${esc(p.district)}',${p.stats_scope === "2024–2025" ? "true" : "false"})">
           <div class="bk-thumb-box">
             <div class="bk-thumb-placeholder">
               <div class="bk-thumb-ph-dist">${esc(p.district)}</div>
@@ -631,6 +632,7 @@
     }
     STATE.selectedCompId = cid;
     STATE.selectedLayoutId = "all";
+    STATE.showLegacyYears = false;
     STATE.showAllCompDeals = false;
     STATE.activeAnchor = "trend";
     STATE.view = "detail";
@@ -1016,6 +1018,33 @@
     renderCompoundDetail();
   };
 
+  window.toggleLegacyYears = function () {
+    STATE.showLegacyYears = !STATE.showLegacyYears;
+    renderCompoundDetail();
+  };
+
+  function getEffectiveDeals(comp, deals) {
+    if (!comp || comp.stats_scope === "2024–2025" || STATE.showLegacyYears) return deals;
+    const rec = deals.filter((d) => String(d.date || "") >= "2026-01-01");
+    return rec.length ? rec : deals;
+  }
+
+  function computeLiveStats(deals) {
+    if (!deals || !deals.length) return { count: 0 };
+    const units = deals.map((d) => Number(d.unit)).filter((v) => !Number.isNaN(v)).sort((a, b) => a - b);
+    const totals = deals.map((d) => Number(d.total)).filter((v) => !Number.isNaN(v)).sort((a, b) => a - b);
+    const med = (arr) => arr.length % 2 ? arr[(arr.length - 1) / 2] : (arr[arr.length / 2 - 1] + arr[arr.length / 2]) / 2;
+    return {
+      count: deals.length,
+      unit_min: Number(units[0].toFixed(2)),
+      unit_med: Number(med(units).toFixed(2)),
+      unit_max: Number(units[units.length - 1].toFixed(2)),
+      total_min: Number(totals[0].toFixed(1)),
+      total_med: Number(med(totals).toFixed(1)),
+      total_max: Number(totals[totals.length - 1].toFixed(1)),
+    };
+  }
+
   window.showChartPoint = function (text) {
     const el = document.getElementById("chart-readout");
     if (el) el.innerHTML = `<span><strong style="color:var(--primary);">● </strong>${esc(text)}</span>`;
@@ -1049,7 +1078,7 @@
         return { ym, ms: parseDateMs(ym + "-15"), val: Number(mid.toFixed(2)), n: vals.length };
       });
 
-      if (!pts.length && STATE.dealsLoadingId === comp.id && metric === "unit" && l.stats?.monthly?.length) {
+      if (!pts.length && STATE.dealsLoadingId === comp.id && metric === "unit" && !STATE.showLegacyYears && l.stats?.monthly?.length) {
         pts = l.stats.monthly.map((m) => ({ ym: m.ym, ms: parseDateMs(m.ym + "-15"), val: m.med, n: m.n }));
         pts.forEach((pt) => allPoints.push({ d: { date: pt.ym + "-15", area: "—", total: "—", unit: pt.val, floor: "月均", source: "" }, color, layoutName: l.name, val: pt.val }));
       }
@@ -1068,6 +1097,15 @@
             </div>
             <div class="bk-prog-track"><div class="bk-prog-fill" id="comp-deals-prog-bar" style="width:${p}%;"></div></div>
             <div class="bk-load-sub tnum" id="comp-deals-prog-sub">拉取该小区历史成交中...</div>
+          </div>
+        `;
+      }
+      const selLyObj = isSingle ? targetLayouts[0] : null;
+      if (selLyObj && selLyObj.legacy_stats && !STATE.showLegacyYears && STATE.dealsCache[comp.id]) {
+        return `
+          <div class="chart-readout" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <span>该户型 2026 年暂无成交（24–25 年曾有 ${selLyObj.legacy_stats.count} 套 · 中位 ${selLyObj.legacy_stats.total_med} 万）</span>
+            <button class="link-btn" type="button" onclick="toggleLegacyYears()">查看24–25历史样本 ›</button>
           </div>
         `;
       }
@@ -1200,10 +1238,22 @@
     if (!comp) return;
     STATE.selectedCompId = comp.id;
 
-    const compDeals = STATE.dealsCache[comp.id] || [];
+    const rawDeals = STATE.dealsCache[comp.id] || [];
+    const compDeals = getEffectiveDeals(comp, rawDeals);
+    const legacyCount = comp.stats_scope === "2026"
+      ? (rawDeals.length ? rawDeals.filter((d) => String(d.date || "") < "2026-01-01").length : (comp.legacy_count || 0))
+      : 0;
     const selLid = STATE.selectedLayoutId;
     const selLayout = selLid === "all" ? null : comp.layouts.find((l) => l.id === selLid);
-    const activeSt = selLayout ? (selLayout.stats || {}) : (comp.stats || {});
+    const liveLayoutStatsMap = {};
+    if (STATE.showLegacyYears && rawDeals.length) {
+      comp.layouts.forEach((l) => {
+        liveLayoutStatsMap[l.id] = computeLiveStats(rawDeals.filter((d) => d.layout_id === l.id));
+      });
+    }
+    const dispCompStats = (STATE.showLegacyYears && rawDeals.length) ? computeLiveStats(rawDeals) : (comp.stats || {});
+    const getLayoutStats = (l) => (STATE.showLegacyYears && rawDeals.length ? (liveLayoutStatsMap[l.id] || { count: 0 }) : (l.stats || {}));
+    const activeSt = selLayout ? getLayoutStats(selLayout) : dispCompStats;
     const isFav = STATE.favorites.includes(comp.id);
 
     const shownDeals = selLayout ? compDeals.filter((d) => d.layout_id === selLayout.id) : compDeals;
@@ -1224,16 +1274,17 @@
 
     const chipBarHtml = `
       <button class="pill-btn ${selLid === "all" ? "active" : ""}" type="button" onclick="resetLayout()">
-        全部(${comp.stats?.count || 0})
+        全部(${dispCompStats.count || 0})
       </button>
       ${comp.layouts.map((l, idx) => {
         const col = CHART_COLORS[idx % CHART_COLORS.length];
         const act = selLid === l.id;
+        const lst = getLayoutStats(l);
         return `
           <button class="pill-btn ${act ? "active" : ""}" type="button" onclick="selectLayout('${esc(l.id)}')">
             <span class="dot-swatch" style="background:${col};${act ? "border:1px solid #fff;" : ""}"></span>
             <span>${esc(shortLayoutLabel(l))}</span>
-            <span style="opacity:0.78;">(${l.stats?.count || 0})</span>
+            <span style="opacity:0.78;">(${lst.count || 0})</span>
           </button>
         `;
       }).join("")}
@@ -1287,7 +1338,7 @@
           </div>
           <div>
             <div class="bk-m-val bk-m-val-blue">${activeSt.count || 0}<span class="bk-m-unit">套</span></div>
-            <div class="bk-m-lbl">${selLayout ? "当前户型实盘" : "近三年真实成交"}</div>
+            <div class="bk-m-lbl">${selLayout ? (STATE.showLegacyYears ? "当前户型全部实盘" : "当前户型26年实盘") : (comp.stats_scope === "2024–2025" ? "24–25历史样本" : (STATE.showLegacyYears ? "近三年全部实盘" : "2026年真实成交"))}</div>
           </div>
         </div>
 
@@ -1318,6 +1369,12 @@
         </div>
         <div class="chip-scroll">${chipBarHtml}</div>
         ${buildTrendChartSVG(comp, compDeals)}
+        ${legacyCount > 0 ? `
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:11px;color:var(--muted);padding-top:2px;">
+            <span>${STATE.showLegacyYears ? `当前已含 24–25 年早年零星样本（+${legacyCount}套）` : `已专注 2026 近期实盘（未将 24–25 零星 ${legacyCount} 套计入统计与走势）`}</span>
+            <button class="link-btn" style="font-size:11px;" type="button" onclick="toggleLegacyYears()">${STATE.showLegacyYears ? "仅看2026主流" : "含24–25年对比"}</button>
+          </div>
+        ` : ""}
       </section>
 
       <!-- SECTION 2: Floorplan Cards (Beike Style) -->
@@ -1328,7 +1385,7 @@
         </div>
         <div style="display:flex;flex-direction:column;gap:8px;">
           ${comp.layouts.map((l, i) => {
-            const lst = l.stats || {};
+            const lst = getLayoutStats(l);
             const col = CHART_COLORS[i % CHART_COLORS.length];
             const isActive = l.id === selLid;
             return `
@@ -1610,7 +1667,7 @@
             ${compounds.slice(0, 400).map((c) => `<option value="${esc(c)}" ${f.compound === c ? "selected" : ""}>小区:${esc(c)}</option>`).join("")}
           </select>
           <select class="select-input" onchange="STATE_updateDealsFilter('year',this.value)">
-            ${["全部", ...(STATE.core.meta.years || ["2026","2025","2024"])].map((y) => `<option value="${y}" ${f.year === y ? "selected" : ""}>年份:${y}</option>`).join("")}
+            ${["全部", ...(STATE.core.meta.years || ["2026","2025","2024"])].map((y) => `<option value="${y}" ${f.year === y ? "selected" : ""}>年份:${y === "全部" ? "全部(含24–25)" : y + "年"}</option>`).join("")}
           </select>
           <select class="select-input" onchange="STATE_updateDealsFilter('areaBucket',this.value)">
             ${[["all","面积:全部"],["u70","<70㎡"],["70-100","70–100㎡"],["100-130","100–130㎡"],["130-160","130–160㎡"],["160p","160㎡+"]].map(([k, l]) =>
@@ -1670,7 +1727,7 @@
 
   window.STATE_toggleDealsFilter = function () { STATE.dealsFilterOpen = !STATE.dealsFilterOpen; renderDealsTab(); };
   window.STATE_resetDealsFilter = function () {
-    STATE.dealsFilter = { district: "全部", sector: "全部", compound: "全部", year: "全部", areaBucket: "all", q: "", sortBy: "date_desc" };
+    STATE.dealsFilter = { district: "全部", sector: "全部", compound: "全部", year: "2026", areaBucket: "all", q: "", sortBy: "date_desc" };
     STATE.dealsPage = 1;
     renderDealsTab();
   };
@@ -1781,7 +1838,7 @@
         <div class="text-xs muted-text" style="margin-bottom:6px;">匹配 ${peers.length} 盘${peers.length > 100 ? "（显示前 100 条）" : ""} · 点击查该盘成交记录</div>
         <div class="list-stack">
           ${peers.slice(0, 100).map((p) => `
-            <div class="hairline-row tnum" style="cursor:pointer;" onclick="jumpToDealsCompound('${esc(p.compound)}','${esc(p.district)}')">
+            <div class="hairline-row tnum" style="cursor:pointer;" onclick="jumpToDealsCompound('${esc(p.compound)}','${esc(p.district)}',${p.stats_scope === "2024–2025" ? "true" : "false"})">
               <div class="row-top">
                 <span class="fw-700 text-sm" style="color:var(--primary);">${esc(p.compound)}</span>
                 <span style="white-space:nowrap;"><strong style="color:var(--price);">${p.stats.total_med}万</strong> <span class="muted-text text-xs">${p.stats.unit_med}w/㎡ · ${p.stats.count}套</span></span>
@@ -1843,10 +1900,11 @@
     ensureCompoundDeals(cid);
   };
 
-  window.jumpToDealsCompound = function (cname, dist) {
+  window.jumpToDealsCompound = function (cname, dist, useAllYears = false) {
     STATE.dealsFilter.district = dist || "全部";
     STATE.dealsFilter.compound = cname;
     STATE.dealsFilter.sector = "全部";
+    STATE.dealsFilter.year = useAllYears ? "全部" : "2026";
     STATE.dealsPage = 1;
     switchTab("deals");
   };
@@ -2156,7 +2214,7 @@
       let corePct = 0, thumbPct = 0;
       let coreStage = "", thumbStage = "";
       let coreDone = false, appRendered = false;
-      const CORE_EST = 2403337, THUMB_EST = 1633128, TOTAL_EST = CORE_EST + THUMB_EST;
+      const CORE_EST = 2426943, THUMB_EST = 1633128, TOTAL_EST = CORE_EST + THUMB_EST;
 
       const finishRender = () => {
         if (appRendered || !STATE.core) return;
