@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="苏州实盘" />
-  <meta name="build-id" content="v9.3-dossiers" />
+  <meta name="build-id" content="v10.0-cockpit" />
   <meta name="pwa-errors" id="pwa-errors-meta" content="0" />
   <title>苏州五区实盘 · 真实成交找房</title>
   <link rel="manifest" href="./manifest.webmanifest" />
@@ -73,7 +73,7 @@
           <div class="bk-sticky-bar">
             <div class="bk-search-box">
               <svg class="bk-search-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/></svg>
-              <input id="comp-search" type="search" class="bk-search-input" placeholder="搜小区名 / 板块 / 学区（支持全苏州 1,894 盘）" oninput="onSearchInput()" />
+              <input id="comp-search" type="search" class="bk-search-input" placeholder="搜小区名 / 板块 / 学区 / 地铁（全苏州 2,057 盘）" oninput="onSearchInput()" />
               <button id="search-clear-btn" class="bk-clear-btn hidden" type="button" onclick="clearSearch()" aria-label="清空搜索">×</button>
             </div>
 
@@ -134,6 +134,24 @@
   <!-- Beike Dropdown Filter Backdrop & Sheet -->
   <div id="bk-dropdown-backdrop" class="bk-dd-backdrop" onclick="if(event.target===this) closeFilterPanel()">
     <div class="bk-dd-panel" id="bk-dd-panel"></div>
+  </div>
+
+  <!-- Floating Compound PK Compare Bar -->
+  <div id="pk-float-bar" class="pk-float-bar hidden" role="region" aria-label="小区PK对比栏"></div>
+
+  <!-- Compound Side-by-Side PK Modal -->
+  <div id="pk-modal" class="modal-backdrop" onclick="if(event.target===this) closePkModal()">
+    <div class="modal-card pk-modal-card">
+      <div class="modal-head">
+        <div class="fw-700" style="font-size:15px;">小区多维硬核 PK 对比</div>
+        <div style="display:flex;gap:6px;">
+          <button class="bk-btn-sm" type="button" onclick="clearCompareAll()">清空对比</button>
+          <button class="bk-btn-sm bk-btn-danger" type="button" onclick="closePkModal()">关闭</button>
+        </div>
+      </div>
+      <div id="pk-modal-body" class="pk-table-wrap"></div>
+      <div class="muted-text text-xs" style="text-align:center;">左右滑动对比全部小区 · 点击小区名可直接跳转走势与户型</div>
+    </div>
   </div>
 
   <!-- Mobile Fixed Bottom Navigation (< 960px) -->

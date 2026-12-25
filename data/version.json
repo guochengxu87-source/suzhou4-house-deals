@@ -1,11 +1,11 @@
 {
-  "build": "v9-dossiers",
-  "core": "b9da74b0b3",
+  "build": "v10.0-cockpit",
+  "core": "89c247f762",
   "thumbs": "c771ebc84d",
-  "deals_all": "736887ab35",
+  "deals_all": "96b1a84b75",
   "sizes": {
-    "core": 2426943,
+    "core": 2832710,
     "thumbs": 1633128,
-    "deals_all": 2922092
+    "deals_all": 3388084
   }
 }
